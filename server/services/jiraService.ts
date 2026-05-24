@@ -4,11 +4,12 @@ import { populateStages } from '../utils/jiraUtils.js';
 const JIRA_DOMAIN = process.env.JIRA_DOMAIN || '';
 
 export const fetchJiraIssues = async (
-    onProgress?: (fetched: number, total: number) => void
+    onProgress?: (fetched: number, total: number) => void,
+    jqlOverride?: string
 ): Promise<JiraTask[]> => {
     const email = process.env.JIRA_EMAIL || '';
     const token = process.env.JIRA_TOKEN || '';
-    const jql = process.env.JIRA_JQL || 'project = "AM" order by created DESC';
+    const jql = jqlOverride || process.env.JIRA_JQL || 'project = "AM" order by created DESC';
 
     const basicAuth = Buffer.from(`${email}:${token}`).toString('base64');
 

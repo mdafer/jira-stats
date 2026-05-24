@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FileText, Download } from 'lucide-react';
+import { FileText, Download, RefreshCw } from 'lucide-react';
 import type { JiraTask } from '../types/jira';
 import { round1dec, workDayDurationFromIntervals } from '../utils/dateUtils';
 import {
@@ -21,6 +21,8 @@ const REPORT_FONT = 'Calibri';
 interface ReportsViewProps {
     data: JiraTask[];
     workDays: number[];
+    onRefreshIds: (ids: string[]) => Promise<void>;
+    refreshing: boolean;
 }
 
 const ACTIVE_STATUS_KEYWORDS = ['in progress', 'in development'];
@@ -91,7 +93,7 @@ const inputStyle: React.CSSProperties = {
     colorScheme: 'dark',
 };
 
-const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays }) => {
+const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays, onRefreshIds, refreshing }) => {
     const [from, setFrom] = useState(startOfMonthIso());
     const [to, setTo] = useState(todayIso());
     const [columns, setColumns] = useState<Set<ColumnKey>>(new Set(COLUMN_KEYS));
@@ -155,6 +157,22 @@ const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays }) => {
 
     const totalTasks = sections.reduce((s, sec) => s + sec.tasks.length, 0);
     const totalSubtasks = sections.reduce((s, sec) => s + sec.subtasks.length, 0);
+
+    const visibleTaskIds = useMemo(() => {
+        const ids = new Set<string>();
+        for (const section of sections) {
+            for (const row of section.tasks) ids.add(row.task.ID);
+            if (includeSubtasks) {
+                for (const row of section.subtasks) ids.add(row.task.ID);
+            }
+        }
+        return Array.from(ids);
+    }, [sections, includeSubtasks]);
+
+    const handleRefreshVisible = async () => {
+        if (visibleTaskIds.length === 0 || refreshing) return;
+        await onRefreshIds(visibleTaskIds);
+    };
 
     const toggleColumn = (key: ColumnKey) => {
         setColumns(prev => {
@@ -381,6 +399,28 @@ const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays }) => {
                     Include subtasks
                 </label>
                 <button
+                    onClick={handleRefreshVisible}
+                    disabled={refreshing || noData}
+                    style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        background: (refreshing || noData) ? 'var(--border)' : 'rgba(99,102,241,0.18)',
+                        color: 'white',
+                        border: '1px solid rgba(99,102,241,0.5)',
+                        padding: '0.6rem 1rem',
+                        borderRadius: '8px',
+                        fontWeight: 600,
+                        cursor: (refreshing || noData) ? 'not-allowed' : 'pointer',
+                        fontSize: '0.85rem',
+                        marginLeft: 'auto',
+                    }}
+                    title={noData ? 'No tasks in selected range' : `Re-fetch ${visibleTaskIds.length} task${visibleTaskIds.length === 1 ? '' : 's'} from Jira (status, epic, title, stages, points, …)`}
+                >
+                    <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+                    {refreshing ? 'Refreshing…' : `Refresh ${visibleTaskIds.length} task${visibleTaskIds.length === 1 ? '' : 's'}`}
+                </button>
+                <button
                     onClick={exportWord}
                     disabled={exporting || noData || noColumns}
                     style={{
@@ -395,7 +435,6 @@ const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays }) => {
                         fontWeight: 600,
                         cursor: (exporting || noData || noColumns) ? 'not-allowed' : 'pointer',
                         fontSize: '0.85rem',
-                        marginLeft: 'auto',
                     }}
                     title={noColumns ? 'Select at least one column' : noData ? 'No activity in selected range' : 'Export to Word (.docx)'}
                 >

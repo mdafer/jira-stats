@@ -10,6 +10,22 @@ export const useJiraData = () => {
     const [error, setError] = useState<string | null>(null);
     const [cacheMetadata, setCacheMetadata] = useState<CacheMetadata | null>(null);
 
+    const refreshByIds = useCallback(async (ids: string[]) => {
+        if (ids.length === 0) return;
+        setRefreshing(true);
+        setError(null);
+        try {
+            const result = await apiClient.refreshTasksByIds(ids);
+            setData(result.tasks);
+            setCacheMetadata(result.metadata);
+            if (result.error) setError(result.error);
+        } catch (e: any) {
+            setError(e.message);
+        } finally {
+            setRefreshing(false);
+        }
+    }, []);
+
     const fetchData = useCallback(async (forceRefresh: boolean = false) => {
         setRefreshing(true);
         setError(null);
@@ -91,6 +107,7 @@ export const useJiraData = () => {
         error,
         metrics,
         refresh: fetchData,
+        refreshByIds,
         cacheMetadata,
         clearCache: async () => {
             await apiClient.clearCache();

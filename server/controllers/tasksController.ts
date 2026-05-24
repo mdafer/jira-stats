@@ -41,6 +41,29 @@ export const refreshTasks = async (_req: Request, res: Response) => {
     }
 };
 
+export const refreshTasksByIds = async (req: Request, res: Response) => {
+    try {
+        const ids: unknown = req.body?.ids;
+        if (!Array.isArray(ids) || ids.length === 0 || !ids.every(id => typeof id === 'string' && /^[A-Z][A-Z0-9_]*-\d+$/i.test(id))) {
+            res.status(400).json({ error: 'Body must include { ids: string[] } with valid Jira issue keys' });
+            return;
+        }
+
+        const baseJql = process.env.JIRA_JQL || 'project = "AM" order by created DESC';
+        const keyList = ids.map(id => `"${id}"`).join(',');
+        const scopedJql = `key in (${keyList})`;
+
+        const tasks = await fetchJiraIssues(undefined, scopedJql);
+        database.saveTasks(tasks, baseJql);
+        const metadata = database.getMetadata();
+
+        res.json({ tasks: database.getTasks(), metadata, fromCache: false });
+    } catch (err: any) {
+        console.error('[refreshTasksByIds] Jira fetch failed:', err.message);
+        res.status(502).json({ error: err.message });
+    }
+};
+
 export const clearCacheHandler = (_req: Request, res: Response) => {
     database.clearCache();
     res.json({ success: true });

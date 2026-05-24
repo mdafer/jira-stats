@@ -18,7 +18,7 @@ import ReportsView from './components/ReportsView';
 import { useSettings } from './hooks/useSettings';
 
 const App: React.FC = () => {
-  const { data, loading, refreshing, error, metrics, refresh, cacheMetadata, clearCache } = useJiraData();
+  const { data, loading, refreshing, error, metrics, refresh, refreshByIds, cacheMetadata, clearCache } = useJiraData();
   const { settings, updateWorkDays } = useSettings();
   
   // Initialize state from URL
@@ -146,7 +146,7 @@ const App: React.FC = () => {
               {activeTab === TABS.TASKS && <IssueExplorer data={data} />}
               {activeTab === TABS.IDLE_TIME && <IdleTimeView data={data} onNavigateToSprint={handleNavigateToSprint} workDays={settings.workDays} />}
               {activeTab === TABS.TIMELINE && <EpicTimeline data={data} onNavigateToSprint={handleNavigateToSprint} />}
-              {activeTab === TABS.REPORTS && <ReportsView data={data} workDays={settings.workDays} />}
+              {activeTab === TABS.REPORTS && <ReportsView data={data} workDays={settings.workDays} onRefreshIds={refreshByIds} refreshing={refreshing} />}
             </>
           )
         )}

@@ -30,6 +30,13 @@ export const apiClient = {
     refreshTasks: (): Promise<TasksResponse> =>
         fetch(`${API_URL}/tasks/refresh`, { method: 'POST' }).then(handleResponse),
 
+    refreshTasksByIds: (ids: string[]): Promise<TasksResponse> =>
+        fetch(`${API_URL}/tasks/refresh-by-ids`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids }),
+        }).then(handleResponse),
+
     clearCache: (): Promise<{ success: boolean }> =>
         fetch(`${API_URL}/cache`, { method: 'DELETE' }).then(handleResponse),
 
