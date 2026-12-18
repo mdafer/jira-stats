@@ -27,7 +27,7 @@ const Dashboard: React.FC = () => {
   const allowedTabs = TABS_BY_ROLE[user.role];
   const jiraAllowed = canSeeJira(user.role);
   const { data, loading, refreshing, error, metrics, refresh, refreshByIds, cacheMetadata, clearCache } = useJiraData(jiraAllowed);
-  const { settings, updateWorkDays, error: settingsError } = useSettings(user.role === 'admin');
+  const { settings, holidays, updateWorkDays, refreshHolidays, error: settingsError } = useSettings(user.role === 'admin');
 
   /** A tab from the URL is only honoured if this role may open it. */
   const allowedOr = useCallback(
@@ -139,7 +139,7 @@ const Dashboard: React.FC = () => {
         {error && jiraAllowed && activeTab !== TABS.TIME_OFF && activeTab !== TABS.USERS && <ErrorMessage message={error} />}
 
         {activeTab === TABS.TIME_OFF ? (
-          <TimeOffView data={data} workDays={settings.workDays} />
+          <TimeOffView data={data} workDays={settings.workDays} onHolidaysChanged={refreshHolidays} />
         ) : activeTab === TABS.USERS ? (
           <UsersView />
         ) : activeTab === TABS.SETTINGS ? (
@@ -157,11 +157,11 @@ const Dashboard: React.FC = () => {
             <>
               {activeTab === TABS.OVERVIEW && <Overview metrics={metrics} onNavigateToSprint={handleNavigateToSprint} />}
               {activeTab === TABS.DEVS && <DeveloperTable metrics={metrics} data={data} onNavigateToSprint={handleNavigateToSprint} />}
-              {activeTab === TABS.SPRINTS && <SprintView data={data} metrics={metrics} initialSprint={sprintToView} initialUser={userToFilter} workDays={settings.workDays} onSprintSelect={handleNavigateToSprint} onUserSelect={handleUserSelectInSprint} />}
+              {activeTab === TABS.SPRINTS && <SprintView data={data} metrics={metrics} initialSprint={sprintToView} initialUser={userToFilter} workDays={settings.workDays} holidays={holidays} onSprintSelect={handleNavigateToSprint} onUserSelect={handleUserSelectInSprint} />}
               {activeTab === TABS.TASKS && <IssueExplorer data={data} />}
-              {activeTab === TABS.IDLE_TIME && <IdleTimeView data={data} onNavigateToSprint={handleNavigateToSprint} workDays={settings.workDays} />}
+              {activeTab === TABS.IDLE_TIME && <IdleTimeView data={data} onNavigateToSprint={handleNavigateToSprint} workDays={settings.workDays} holidays={holidays} />}
               {activeTab === TABS.TIMELINE && <EpicTimeline data={data} onNavigateToSprint={handleNavigateToSprint} />}
-              {activeTab === TABS.REPORTS && <ReportsView data={data} workDays={settings.workDays} onRefreshIds={refreshByIds} refreshing={refreshing} />}
+              {activeTab === TABS.REPORTS && <ReportsView data={data} workDays={settings.workDays} holidays={holidays} onRefreshIds={refreshByIds} refreshing={refreshing} />}
             </>
           )
         )}

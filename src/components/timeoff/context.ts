@@ -17,6 +17,8 @@ export interface TimeOffCtx {
     /** Public holiday dates (yyyy-mm-dd), excluded when pre-filling working days. */
     holidaySet: ReadonlySet<string>;
     isClosed: (year: number) => boolean;
+    /** Tell the rest of the app the holidays changed (Jira working-day figures use them). */
+    onHolidaysChanged?: () => void;
 }
 
 export const memberRules = (data: TimeOffData, member: TeamMember): { policy: Policy; rules: LeaveRules } => ({

@@ -442,7 +442,7 @@ const RulesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                 </ul>
             </div>
 
-            <HolidaysCard ctx={ctx} saving={saving} save={(publicHolidays, done) => saveSettings({ publicHolidays }, done)} />
+            <HolidaysCard ctx={ctx} saving={saving} save={(publicHolidays, done) => saveSettings({ publicHolidays }, () => { done(); ctx.onHolidaysChanged?.(); })} />
         </div>
     );
 };

@@ -17,12 +17,13 @@ const readLegacyWorkDays = (): number[] | null => {
 };
 
 /**
- * Team-wide settings, stored on the server. Everyone reads them; only admins can change them
+ * Team-wide settings, stored on the server, plus the public holiday dates (not working days). Everyone reads them; only admins can change them
  * (canEdit). The first time an admin opens the app, a work week they had saved in this browser
  * is carried over if the server still has the default.
  */
 export const useSettings = (canEdit: boolean) => {
     const [settings, setSettings] = useState<AppSettings>({ workDays: DEFAULT_WORK_DAYS });
+    const [holidays, setHolidays] = useState<ReadonlySet<string>>(() => new Set());
     const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
@@ -36,7 +37,10 @@ export const useSettings = (canEdit: boolean) => {
                     next = (await settingsApi.update({ workDays: legacy })).settings;
                 }
                 localStorage.removeItem(LEGACY_KEY);
-                if (!cancelled) setSettings(next);
+                if (!cancelled) {
+                    setSettings(next);
+                    setHolidays(new Set(res.holidays));
+                }
             } catch (e) {
                 if (!cancelled) setError(e instanceof Error ? e.message : String(e));
             }
@@ -59,5 +63,12 @@ export const useSettings = (canEdit: boolean) => {
         }
     }, []);
 
-    return { settings, updateWorkDays, error };
+    /** Re-read the public holidays after they are edited under Time Off → Rules. */
+    const refreshHolidays = useCallback(async () => {
+        try {
+            setHolidays(new Set((await settingsApi.get()).holidays));
+        } catch { /* keep the current list; the next page load picks up the change */ }
+    }, []);
+
+    return { settings, holidays, updateWorkDays, refreshHolidays, error };
 };

@@ -21,6 +21,8 @@ const REPORT_FONT = 'Calibri';
 interface ReportsViewProps {
     data: JiraTask[];
     workDays: number[];
+    /** Public holiday dates: not counted as working days. */
+    holidays: ReadonlySet<string>;
     onRefreshIds: (ids: string[]) => Promise<void>;
     refreshing: boolean;
 }
@@ -93,7 +95,7 @@ const inputStyle: React.CSSProperties = {
     colorScheme: 'dark',
 };
 
-const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays, onRefreshIds, refreshing }) => {
+const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays, holidays, onRefreshIds, refreshing }) => {
     const [from, setFrom] = useState(startOfMonthIso());
     const [to, setTo] = useState(todayIso());
     const [columns, setColumns] = useState<Set<ColumnKey>>(new Set(COLUMN_KEYS));
@@ -141,7 +143,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays, onRefreshIds,
                     const lastActive = Math.max(...intervals.map(i => i.end));
                     return {
                         task,
-                        timeSpentDays: round1dec(workDayDurationFromIntervals(intervals, workDays)),
+                        timeSpentDays: round1dec(workDayDurationFromIntervals(intervals, workDays, holidays)),
                         firstActive,
                         lastActive,
                     };
@@ -153,7 +155,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays, onRefreshIds,
             })
             .filter(s => s.tasks.length > 0 || (includeSubtasks && s.subtasks.length > 0))
             .sort((a, b) => a.dev.localeCompare(b.dev));
-    }, [data, fromMs, toMs, workDays, includeSubtasks]);
+    }, [data, fromMs, toMs, workDays, holidays, includeSubtasks]);
 
     const totalTasks = sections.reduce((s, sec) => s + sec.tasks.length, 0);
     const totalSubtasks = sections.reduce((s, sec) => s + sec.subtasks.length, 0);

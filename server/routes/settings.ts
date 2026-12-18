@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { actor, requireAuth, requireRole } from '../middleware/auth.js';
 import * as settings from '../models/settings.js';
+import { getSettings as getLeaveSettings } from '../models/timeOff.js';
 
 const router = Router();
 
@@ -13,9 +14,9 @@ const parseWorkDays = (v: unknown): number[] | null => {
     return days.length ? days : null;
 };
 
-// Everyone signed in needs the work week (Jira metrics, time-off day counts).
+// Everyone signed in needs the work week and the public holiday dates (Jira metrics, time-off day counts).
 router.get('/settings', requireAuth, (_req: Request, res: Response) => {
-    res.json(settings.getAppSettings());
+    res.json({ ...settings.getAppSettings(), holidays: getLeaveSettings().publicHolidays.map(h => h.date) });
 });
 
 router.put('/settings', requireAuth, requireRole('admin'), (req: Request, res: Response) => {

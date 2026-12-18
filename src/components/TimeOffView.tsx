@@ -19,6 +19,8 @@ interface TimeOffViewProps {
     /** Jira tasks (unused here today; kept so the view can link to Jira later). */
     data: JiraTask[];
     workDays: number[];
+    /** Called after public holidays are edited, so the Jira views recount working days. */
+    onHolidaysChanged?: () => void;
 }
 
 const SECTIONS = [
@@ -30,7 +32,7 @@ const SECTIONS = [
 ] as const;
 type SectionKey = typeof SECTIONS[number]['key'];
 
-const TimeOffView: React.FC<TimeOffViewProps> = ({ workDays }) => {
+const TimeOffView: React.FC<TimeOffViewProps> = ({ workDays, onHolidaysChanged }) => {
     const { user } = useAuth();
     const canEdit = canManageTimeOff(user.role);
     const currentYear = new Date().getFullYear();
@@ -91,7 +93,7 @@ const TimeOffView: React.FC<TimeOffViewProps> = ({ workDays }) => {
     };
 
     const ctx: TimeOffCtx | null = data && {
-        data, year, setYear, yearOptions, workDays, canEdit, reload, membersByName, holidaySet, isClosed,
+        data, year, setYear, yearOptions, workDays, canEdit, reload, membersByName, holidaySet, isClosed, onHolidaysChanged,
     };
     const hasYearEntries = !!data?.entries.some(e => e.year === year);
     const hasSick = !!data?.entries.some(e => e.year === year && e.type === 'Sick');

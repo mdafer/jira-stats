@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Calendar, User, ArrowRight } from 'lucide-react';
 import type { JiraTask } from '../types/jira';
-import { formatIdleDayRanges } from '../utils/dateUtils';
+import { formatIdleDayRanges, isWorkingDay } from '../utils/dateUtils';
 import { useTableSort } from '../hooks/useTableSort';
 import SortableHeader from './SortableHeader';
 
@@ -9,9 +9,11 @@ interface IdleTimeViewProps {
     data: JiraTask[];
     onNavigateToSprint: (sprintName: string, userName?: string) => void;
     workDays: number[];
+    /** Public holiday dates: not working days, so never idle. */
+    holidays: ReadonlySet<string>;
 }
 
-const IdleTimeView: React.FC<IdleTimeViewProps> = ({ data, onNavigateToSprint, workDays }) => {
+const IdleTimeView: React.FC<IdleTimeViewProps> = ({ data, onNavigateToSprint, workDays, holidays }) => {
     const [selectedSprint, setSelectedSprint] = useState<string>('');
 
     // Extract unique sprints
@@ -68,7 +70,7 @@ const IdleTimeView: React.FC<IdleTimeViewProps> = ({ data, onNavigateToSprint, w
         const days: Date[] = [];
         const current = new Date(startDate);
         while (current <= effectiveEnd) {
-            if (workDays.includes(current.getDay())) days.push(new Date(current));
+            if (isWorkingDay(current, workDays, holidays)) days.push(new Date(current));
             current.setDate(current.getDate() + 1);
         }
 
@@ -120,7 +122,7 @@ const IdleTimeView: React.FC<IdleTimeViewProps> = ({ data, onNavigateToSprint, w
             };
         }).sort((a, b) => b.idleDays - a.idleDays);
 
-    }, [data, activeSprint, workDays]);
+    }, [data, activeSprint, workDays, holidays]);
 
     const { sorted: sortedIdleStats, sort, toggleSort } = useTableSort(idleStats, 'idleDays', 'desc');
 

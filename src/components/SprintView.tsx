@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { ArrowLeft, ChevronRight, Info } from 'lucide-react';
 import type { JiraTask, Metrics, SelectedSprintInfo } from '../types/jira';
-import { round1dec, workDayDurationFromIntervals, formatIdleDayRanges } from '../utils/dateUtils';
+import { round1dec, workDayDurationFromIntervals, formatIdleDayRanges, isWorkingDay } from '../utils/dateUtils';
 import GanttChart from './GanttChart';
 import { useTableSort } from '../hooks/useTableSort';
 import SortableHeader from './SortableHeader';
@@ -12,6 +12,8 @@ interface SprintViewProps {
     initialSprint?: string | null;
     initialUser?: string | null;
     workDays: number[];
+    /** Public holiday dates: not working days. */
+    holidays: ReadonlySet<string>;
     onSprintSelect?: (sprintName: string, preserveUser?: string | null) => void;
     onUserSelect?: (userName: string | null) => void;
 }
@@ -30,14 +32,14 @@ const taskSprintNames = (task: JiraTask): string[] => {
 const taskInSprint = (task: JiraTask, sprintName: string): boolean => taskSprintNames(task).includes(sprintName);
 const isMultiSprintTask = (task: JiraTask): boolean => taskSprintNames(task).length > 1;
 
-const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, initialUser, workDays, onSprintSelect, onUserSelect }) => {
+const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, initialUser, workDays, holidays, onSprintSelect, onUserSelect }) => {
     const [selectedSprint, setSelectedSprint] = useState<SelectedSprintInfo | null>(null);
     const [ganttDevFilter, setGanttDevFilter] = useState<string | null>(null);
     const [showTimeExceededOnly, setShowTimeExceededOnly] = useState<boolean>(false);
     const [idleTooltipAt, setIdleTooltipAt] = useState<'heading' | 'column' | 'timeSpent' | null>(null);
     const [showIdleListTooltip, setShowIdleListTooltip] = useState(false);
 
-    const TIME_SPENT_TOOLTIP = "Time spent is calculated as the sum of work days (from Settings) during which the task was in 'In Progress', 'In Development', 'Code Review', or 'Ready for QA' statuses.";
+    const TIME_SPENT_TOOLTIP = "Time spent is calculated as the sum of working days (work week from Settings, minus public holidays) during which the task was in 'In Progress', 'In Development', 'Code Review', or 'Ready for QA' statuses.";
 
     // Open the sprint (and developer filter) given in the URL, again whenever they or the data change.
     // Done while rendering, comparing with the previous values (React's pattern for following props),
@@ -106,7 +108,7 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
                 const devTasks = sprintTasks.filter(t => t.AssigneeName === dev || t.Stages.some(s => s.assignee === dev));
                 const current = new Date(startDate);
                 while (current <= effectiveEnd) {
-                    if (!workDays.includes(current.getDay())) { current.setDate(current.getDate() + 1); continue; }
+                    if (!isWorkingDay(current, workDays, holidays)) { current.setDate(current.getDate() + 1); continue; }
                     const dayStart = new Date(current); dayStart.setHours(0, 0, 0, 0);
                     const dayEnd = new Date(current); dayEnd.setHours(23, 59, 59, 999);
                     let isWorking = false;
@@ -128,7 +130,7 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
         }
 
         return { name: sprint.name, tasks: sprint.tasks, sStart, sEnd, totalIdleDays, avgIdle: sprint.tasks > 0 ? round1dec(totalIdleDays / sprint.tasks) : 0, sprintTasks };
-    }), [metrics.sprintStats, data, workDays]);
+    }), [metrics.sprintStats, data, workDays, holidays]);
 
     const { sorted: sortedSprintRows, sort: sprintSort, toggleSort: toggleSprintSort } = useTableSort(sprintRows);
 
@@ -198,7 +200,7 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
                     if (clipStart < clipEnd) taskIntervals.push({ start: clipStart, end: clipEnd });
                 }
             });
-            const timeInDays = workDayDurationFromIntervals(taskIntervals, workDays);
+            const timeInDays = workDayDurationFromIntervals(taskIntervals, workDays, holidays);
             return timeInDays > task.StoryPoints;
         });
 
@@ -233,7 +235,7 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
             : tasksExceedingTime.length;
 
         return { sStart, sEnd, devData, tasksExceedingTime, displayTasks, filteredDevData, displayDevData, selectedDevDataFromDisplay, exceedingTaskCount };
-    }, [selectedSprint, showTimeExceededOnly, ganttDevFilter, workDays]);
+    }, [selectedSprint, showTimeExceededOnly, ganttDevFilter, workDays, holidays]);
 
     const { sStart, sEnd, displayTasks, displayDevData, selectedDevDataFromDisplay, exceedingTaskCount } = detailViewData;
 
@@ -250,7 +252,7 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
             const effectiveEnd = endDate > todayEnd ? todayEnd : endDate;
             const current = new Date(startDate);
             while (current <= effectiveEnd) {
-                if (!workDays.includes(current.getDay())) { current.setDate(current.getDate() + 1); continue; }
+                if (!isWorkingDay(current, workDays, holidays)) { current.setDate(current.getDate() + 1); continue; }
                 const dayStart = new Date(current); dayStart.setHours(0, 0, 0, 0);
                 const dayEnd = new Date(current); dayEnd.setHours(23, 59, 59, 999);
                 let isWorking = false;
@@ -270,7 +272,7 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
             }
             return { name: stats.name, taskCount: stats.tasks.size, idleDays: idleDates.length, idleDates };
         });
-    }, [displayDevData, selectedSprint, sStart, sEnd, workDays]);
+    }, [displayDevData, selectedSprint, sStart, sEnd, workDays, holidays]);
 
     const { sorted: sortedDevIdleRows, sort: devIdleSort, toggleSort: toggleDevIdleSort } = useTableSort(devIdleRows);
 
@@ -278,10 +280,10 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
         if (!selectedDevDataFromDisplay || !selectedSprint) return [];
         return Object.entries(selectedDevDataFromDisplay.taskIntervals).map(([taskId, intervals]) => {
             const task = selectedSprint.tasks.find(t => t.ID === taskId);
-            const timeSpent = round1dec(workDayDurationFromIntervals(intervals, workDays));
+            const timeSpent = round1dec(workDayDurationFromIntervals(intervals, workDays, holidays));
             return { taskId, task, epic: task?.Epic || '', points: task?.StoryPoints || 0, timeSpent, intervals };
         });
-    }, [selectedDevDataFromDisplay, selectedSprint, workDays]);
+    }, [selectedDevDataFromDisplay, selectedSprint, workDays, holidays]);
 
     const { sorted: sortedDevTaskRows, sort: devTaskSort, toggleSort: toggleDevTaskSort } = useTableSort(devTaskRows);
 
@@ -574,6 +576,7 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
                     setGanttDevFilter={(dev) => { setGanttDevFilter(dev); onUserSelect?.(dev); }}
                     allDevs={Object.keys(displayDevData).sort()}
                     workDays={workDays}
+                    holidays={holidays}
                 />
             </div>
         </div>

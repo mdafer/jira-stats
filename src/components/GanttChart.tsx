@@ -1,7 +1,7 @@
 import React from 'react';
 import { Info } from 'lucide-react';
 import type { JiraTask } from '../types/jira';
-import { round1dec } from '../utils/dateUtils';
+import { isWorkingDay, round1dec } from '../utils/dateUtils';
 
 interface GanttChartProps {
     tasks: JiraTask[];
@@ -11,6 +11,7 @@ interface GanttChartProps {
     setGanttDevFilter: (dev: string | null) => void;
     allDevs: string[];
     workDays: number[];
+    holidays: ReadonlySet<string>;
 }
 
 const MULTI_SPRINT_TOOLTIP = 'This task spans multiple sprints — it was not completed by the end of its original sprint and was carried over.';
@@ -19,7 +20,7 @@ const taskSprintNames = (task: JiraTask): string[] => {
     return task.Sprint ? [task.Sprint] : [];
 };
 
-const GanttChart: React.FC<GanttChartProps> = ({ tasks, sStart, sEnd, ganttDevFilter, setGanttDevFilter, allDevs, workDays }) => {
+const GanttChart: React.FC<GanttChartProps> = ({ tasks, sStart, sEnd, ganttDevFilter, setGanttDevFilter, allDevs, workDays, holidays }) => {
     const minTime = sStart;
     const maxTime = sEnd;
     const totalSpan = maxTime - minTime;
@@ -31,7 +32,7 @@ const GanttChart: React.FC<GanttChartProps> = ({ tasks, sStart, sEnd, ganttDevFi
     const endDate = new Date(maxTime);
     endDate.setHours(23, 59, 59, 999);
     while (d.getTime() <= endDate.getTime()) {
-        if (workDays.includes(d.getDay())) sprintDays.push(d.getTime());
+        if (isWorkingDay(d, workDays, holidays)) sprintDays.push(d.getTime());
         d.setDate(d.getDate() + 1);
     }
 

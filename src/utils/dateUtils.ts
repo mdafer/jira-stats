@@ -28,8 +28,15 @@ export const mergeIntervals = (intervals: { start: number; end: number }[]): num
     return totalMs / 1000 / 3600 / 24; // convert to days
 };
 
-/** Count work days (exclude days off) overlapping [startMs, endMs]. Used for "time in progress" so days off are not counted. */
-export const workDaysInRange = (startMs: number, endMs: number, workDays: number[]): number => {
+const localIso = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** A working day: on the work week (Settings) and not a public holiday (Time Off → Rules). */
+export const isWorkingDay = (d: Date, workDays: number[], holidays?: ReadonlySet<string>): boolean =>
+    workDays.includes(d.getDay()) && !(holidays && holidays.size > 0 && holidays.has(localIso(d)));
+
+/** Count working days overlapping [startMs, endMs]. Used for "time in progress" so days off and holidays are not counted. */
+export const workDaysInRange = (startMs: number, endMs: number, workDays: number[], holidays?: ReadonlySet<string>): number => {
     const start = new Date(startMs);
     start.setHours(0, 0, 0, 0);
     const end = new Date(endMs);
@@ -37,14 +44,14 @@ export const workDaysInRange = (startMs: number, endMs: number, workDays: number
     let count = 0;
     const current = new Date(start);
     while (current <= end) {
-        if (workDays.includes(current.getDay())) count++;
+        if (isWorkingDay(current, workDays, holidays)) count++;
         current.setDate(current.getDate() + 1);
     }
     return count;
 };
 
-/** Total "time in progress" in days, counting only work days (days off excluded). */
-export const workDayDurationFromIntervals = (intervals: { start: number; end: number }[], workDays: number[]): number => {
+/** Total "time in progress" in days, counting only working days (days off and holidays excluded). */
+export const workDayDurationFromIntervals = (intervals: { start: number; end: number }[], workDays: number[], holidays?: ReadonlySet<string>): number => {
     if (intervals.length === 0 || workDays.length === 0) return 0;
     const sorted = [...intervals].sort((a, b) => a.start - b.start);
     const merged: { start: number; end: number }[] = [];
@@ -58,7 +65,7 @@ export const workDayDurationFromIntervals = (intervals: { start: number; end: nu
         }
     }
     merged.push(current);
-    return merged.reduce((acc, iv) => acc + workDaysInRange(iv.start, iv.end, workDays), 0);
+    return merged.reduce((acc, iv) => acc + workDaysInRange(iv.start, iv.end, workDays, holidays), 0);
 };
 
 /** Format idle dates as compact ranges: "1, 3" or "5-8" (day of month; consecutive merged). */
