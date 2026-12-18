@@ -1,0 +1,462 @@
+import React, { useMemo, useState } from 'react';
+import { Plus, Pencil, Trash2, ChevronDown, ChevronRight, AlertTriangle, FileCheck2, FileX2, Lock } from 'lucide-react';
+import { timeOffApi, type TimeOffEntry, type TimeOffInput } from '../../services/timeOffService';
+import { formatDays, formatEntryDates, isDated, summarizeByMember, toIsoDate, typesInUse, workDaysBetween } from '../../utils/timeOffUtils';
+import { ANNUAL_LEAVE_TYPE, SICK_TYPE } from '../../utils/leavePolicy';
+import { employedIn, type TimeOffCtx } from './context';
+import { ConfirmDelete, EmptyState, ErrorText, FormBox, Pill, TypeBadge } from './ui';
+import { buttonStyle, errorMessage, inputStyle, labelStyle } from './styles';
+
+interface FormState {
+    id: number | null;
+    member: string;
+    type: string;
+    datesKnown: boolean;
+    startDate: string;
+    endDate: string;
+    year: number;
+    days: string;
+    note: string;
+    medicalReport: boolean;
+    medicalReportRef: string;
+}
+
+const emptyForm = (year: number, workDays: number[], holidays: ReadonlySet<string>, member = ''): FormState => {
+    const now = new Date();
+    // Default the date pickers into the selected year so the entry lands where the user is looking.
+    const base = now.getFullYear() === year ? toIsoDate(now) : `${year}-01-01`;
+    return {
+        id: null, member, type: ANNUAL_LEAVE_TYPE, datesKnown: true, startDate: base, endDate: base, year,
+        days: String(workDaysBetween(base, base, workDays, holidays)), note: '', medicalReport: false, medicalReportRef: '',
+    };
+};
+
+const formFromEntry = (e: TimeOffEntry): FormState => ({
+    id: e.id,
+    member: e.member,
+    type: e.type,
+    datesKnown: isDated(e),
+    startDate: e.startDate || `${e.year}-01-01`,
+    endDate: e.endDate || `${e.year}-01-01`,
+    year: e.year,
+    days: String(e.days),
+    note: e.note,
+    medicalReport: e.medicalReport,
+    medicalReportRef: e.medicalReportRef,
+});
+
+const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
+    const { data, year, workDays, canEdit, holidaySet } = ctx;
+    const yearClosed = ctx.isClosed(year);
+    const editable = canEdit && !yearClosed;
+    // The form only offers people employed in the selected year.
+    const selectableMembers = useMemo(() => data.members.filter(m => employedIn(m, year)), [data.members, year]);
+    const [form, setForm] = useState<FormState | null>(null);
+    const [formError, setFormError] = useState<string | null>(null);
+    const [saving, setSaving] = useState(false);
+    // Members only ever see their own record, so open it straight away.
+    const [expanded, setExpanded] = useState<Set<string>>(() => new Set(ctx.canEdit ? [] : ctx.data.members.map(m => m.name)));
+    const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
+
+    const entries = useMemo(() => data.entries.filter(e => e.year === year), [data.entries, year]);
+    const summaries = useMemo(() => summarizeByMember(entries), [entries]);
+    const usedTypes = useMemo(() => typesInUse(entries, data.types), [entries, data.types]);
+    const teamTotal = summaries.reduce((s, m) => s + m.total, 0);
+    const teamUnscheduled = summaries.reduce((s, m) => s + m.unscheduled, 0);
+
+    const updateForm = (patch: Partial<FormState>) => {
+        setForm(prev => {
+            if (!prev) return prev;
+            const next = { ...prev, ...patch };
+            // Sick leave always has dates: its pay coverage depends on when it was taken.
+            if (next.type === SICK_TYPE) next.datesKnown = true;
+            if (patch.startDate && next.endDate < next.startDate) next.endDate = next.startDate;
+            if (patch.endDate && next.startDate > next.endDate) next.startDate = next.endDate;
+            if (next.datesKnown && (patch.startDate || patch.endDate || patch.datesKnown || (patch.type && !prev.datesKnown))) {
+                next.days = String(workDaysBetween(next.startDate, next.endDate, workDays, holidaySet));
+            }
+            return next;
+        });
+        setFormError(null);
+    };
+
+    const openNew = (member = '') => {
+        setForm(emptyForm(year, workDays, holidaySet, member));
+        setFormError(null);
+    };
+
+    const openEdit = (e: TimeOffEntry) => {
+        setForm(formFromEntry(e));
+        setFormError(null);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const overlapWarning = useMemo(() => {
+        if (!form || !form.datesKnown || !form.member.trim()) return null;
+        const clash = data.entries.find(e =>
+            e.id !== form.id &&
+            e.member === form.member.trim() &&
+            isDated(e) &&
+            e.startDate! <= form.endDate &&
+            e.endDate! >= form.startDate,
+        );
+        return clash ? `Overlaps existing ${clash.type.toLowerCase()} on ${formatEntryDates(clash)}` : null;
+    }, [form, data.entries]);
+
+    // Holidays falling inside the chosen range, to explain the pre-filled day count.
+    const holidaysInRange = useMemo(() => {
+        if (!form || !form.datesKnown) return [];
+        return data.settings.publicHolidays.filter(h => h.date >= form.startDate && h.date <= form.endDate);
+    }, [form, data.settings.publicHolidays]);
+
+    // Employment-date check mirrors the server so the user sees it before saving.
+    const employmentWarning = useMemo(() => {
+        const m = form && ctx.membersByName.get(form.member);
+        if (!form || !m) return null;
+        const first = form.datesKnown ? form.startDate : `${form.year}-12-31`;
+        const last = form.datesKnown ? form.endDate : `${form.year}-01-01`;
+        if (first < m.startDate) return `${m.name} only started on ${m.startDate}.`;
+        if (m.endDate && last > m.endDate) return `${m.name} left on ${m.endDate}.`;
+        return null;
+    }, [form, ctx.membersByName]);
+
+    const save = async () => {
+        if (!form) return;
+        const days = Number(form.days);
+        const isSick = form.type === SICK_TYPE;
+        const input: TimeOffInput = {
+            member: form.member.trim(),
+            type: form.type,
+            startDate: form.datesKnown ? form.startDate : null,
+            endDate: form.datesKnown ? form.endDate : null,
+            year: form.datesKnown ? Number(form.startDate.slice(0, 4)) : form.year,
+            days,
+            note: form.note.trim(),
+            medicalReport: isSick && form.medicalReport,
+            medicalReportRef: isSick ? form.medicalReportRef.trim() : '',
+        };
+        if (!input.member) return setFormError('Choose a member.');
+        if (employmentWarning) return setFormError(employmentWarning);
+        if (!Number.isFinite(days) || days <= 0) return setFormError('Days must be greater than 0.');
+        if (Math.round(days * 2) !== days * 2) return setFormError('Days must be in half-day steps (e.g. 0.5, 1, 2.5).');
+        if (form.datesKnown && form.startDate.slice(0, 4) !== form.endDate.slice(0, 4)) {
+            return setFormError('An entry cannot span two years — split it into one entry per year.');
+        }
+
+        setSaving(true);
+        try {
+            if (form.id === null) await timeOffApi.createEntry(input);
+            else await timeOffApi.updateEntry(form.id, input);
+            setExpanded(prev => new Set(prev).add(input.member));
+            setForm(null);
+            if (input.year !== year) ctx.setYear(input.year);
+            await ctx.reload();
+        } catch (e) {
+            setFormError(errorMessage(e));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const remove = async (id: number) => {
+        setConfirmDeleteId(null);
+        try {
+            await timeOffApi.deleteEntry(id);
+            if (form?.id === id) setForm(null);
+            await ctx.reload();
+        } catch (e) {
+            setActionError(`Delete failed: ${errorMessage(e)}`);
+        }
+    };
+
+    const toggleExpanded = (member: string) =>
+        setExpanded(prev => {
+            const next = new Set(prev);
+            if (next.has(member)) next.delete(member);
+            else next.add(member);
+            return next;
+        });
+
+    const renderForm = () => {
+        if (!form) return null;
+        const isEdit = form.id !== null;
+        const isSick = form.type === SICK_TYPE;
+        return (
+            <FormBox title={isEdit ? 'Edit time off' : 'Add time off'} onClose={() => setForm(null)}>
+                {!isSick && (
+                    <div style={{ display: 'inline-flex', border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden', marginBottom: '1rem' }}>
+                        {[
+                            { known: true, label: 'Specific dates' },
+                            { known: false, label: 'Dates not known yet' },
+                        ].map(opt => (
+                            <button
+                                key={opt.label}
+                                type="button"
+                                onClick={() => updateForm({ datesKnown: opt.known })}
+                                style={{
+                                    padding: '0.45rem 0.9rem',
+                                    fontSize: '0.8rem',
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    color: form.datesKnown === opt.known ? 'white' : 'var(--text-muted)',
+                                    background: form.datesKnown === opt.known ? 'var(--primary)' : 'transparent',
+                                }}
+                            >
+                                {opt.label}
+                            </button>
+                        ))}
+                    </div>
+                )}
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-end' }}>
+                    <label style={{ ...labelStyle, minWidth: 200 }}>
+                        Member
+                        <select value={form.member} onChange={e => updateForm({ member: e.target.value })} style={inputStyle} autoFocus={!isEdit}>
+                            <option value="">— choose —</option>
+                            {selectableMembers.map(m => <option key={m.id} value={m.name}>{m.name}</option>)}
+                            {form.member && !selectableMembers.some(m => m.name === form.member) && (
+                                <option value={form.member}>{form.member} (not a current member)</option>
+                            )}
+                        </select>
+                    </label>
+                    <label style={labelStyle}>
+                        Type
+                        <select value={form.type} onChange={e => updateForm({ type: e.target.value })} style={inputStyle}>
+                            {data.types.map(t => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                    </label>
+
+                    {form.datesKnown ? (
+                        <>
+                            <label style={labelStyle}>
+                                From
+                                <input type="date" value={form.startDate} onChange={e => e.target.value && updateForm({ startDate: e.target.value })} style={inputStyle} />
+                            </label>
+                            <label style={labelStyle}>
+                                To
+                                <input type="date" value={form.endDate} min={form.startDate} onChange={e => e.target.value && updateForm({ endDate: e.target.value })} style={inputStyle} />
+                            </label>
+                        </>
+                    ) : (
+                        <label style={labelStyle}>
+                            Year
+                            <select value={form.year} onChange={e => updateForm({ year: Number(e.target.value) })} style={inputStyle}>
+                                {ctx.yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
+                            </select>
+                        </label>
+                    )}
+
+                    <label style={{ ...labelStyle, width: 110 }}>
+                        Working days
+                        <input
+                            type="number"
+                            min={0.5}
+                            step={0.5}
+                            value={form.days}
+                            onChange={e => updateForm({ days: e.target.value })}
+                            style={inputStyle}
+                            title={form.datesKnown ? 'Work days in the range; adjust for half days or holidays' : 'Number of days off'}
+                        />
+                    </label>
+                </div>
+
+                {isSick && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-end', marginTop: '1rem' }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: 'var(--text-main)', cursor: 'pointer', paddingBottom: '0.5rem' }}>
+                            <input
+                                type="checkbox"
+                                checked={form.medicalReport}
+                                onChange={e => updateForm({ medicalReport: e.target.checked })}
+                                style={{ accentColor: 'var(--primary)', width: 16, height: 16 }}
+                            />
+                            Medical report received
+                        </label>
+                        <label style={{ ...labelStyle, minWidth: 260 }}>
+                            Report reference <span style={{ opacity: 0.7 }}>(doctor, certificate no., file link…)</span>
+                            <input value={form.medicalReportRef} onChange={e => updateForm({ medicalReportRef: e.target.value })} maxLength={200} style={inputStyle} />
+                        </label>
+                    </div>
+                )}
+
+                <label style={{ ...labelStyle, marginTop: '1rem' }}>
+                    Note {!form.datesKnown && <span style={{ opacity: 0.7 }}>(e.g. "planned summer trip, dates TBC")</span>}
+                    <textarea
+                        value={form.note}
+                        onChange={e => updateForm({ note: e.target.value })}
+                        rows={2}
+                        maxLength={1000}
+                        style={{ ...inputStyle, resize: 'vertical' }}
+                    />
+                </label>
+
+                {form.datesKnown && (
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
+                        Days are pre-filled with the work days in the range, minus public holidays (Rules → Public holidays). Adjust for half days.
+                        {holidaysInRange.length > 0 && <> Excluded: {holidaysInRange.map(h => `${h.name} (${h.date})`).join(', ')}.</>}
+                    </div>
+                )}
+                {employmentWarning && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--danger)', marginTop: '0.75rem' }}>
+                        <AlertTriangle size={14} /> {employmentWarning}
+                    </div>
+                )}
+                {isSick && !form.medicalReport && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--warning)', marginTop: '0.75rem' }}>
+                        <AlertTriangle size={14} /> Sick leave requires a medical report — it will be flagged as missing until received.
+                    </div>
+                )}
+                {overlapWarning && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--warning)', marginTop: '0.75rem' }}>
+                        <AlertTriangle size={14} /> {overlapWarning}. Overlapping entries are refused (except two half days on the same date) — edit the existing one instead.
+                    </div>
+                )}
+                <ErrorText>{formError}</ErrorText>
+
+                <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
+                    <button type="button" onClick={save} disabled={saving} style={buttonStyle('primary', saving)}>
+                        {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Add time off'}
+                    </button>
+                    <button type="button" onClick={() => setForm(null)} style={buttonStyle('ghost')}>Cancel</button>
+                </div>
+            </FormBox>
+        );
+    };
+
+    const renderEntryRow = (e: TimeOffEntry) => (
+        <tr key={e.id}>
+            <td style={{ whiteSpace: 'nowrap', fontStyle: isDated(e) ? 'normal' : 'italic', color: isDated(e) ? undefined : 'var(--text-muted)' }}>
+                {formatEntryDates(e)}
+            </td>
+            <td>
+                <span style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center' }}>
+                    <TypeBadge type={e.type} />
+                    {e.type === SICK_TYPE && (e.medicalReport
+                        ? <span title={`Medical report received${e.medicalReportRef ? `: ${e.medicalReportRef}` : ''}`} style={{ color: 'var(--success)', display: 'inline-flex' }}><FileCheck2 size={15} /></span>
+                        : <span title="Medical report missing" style={{ color: 'var(--warning)', display: 'inline-flex' }}><FileX2 size={15} /></span>)}
+                </span>
+            </td>
+            <td style={{ whiteSpace: 'nowrap' }}>{formatDays(e.days)}</td>
+            <td style={{ maxWidth: 380, color: e.note ? undefined : 'var(--text-muted)' }}>{e.note || '–'}</td>
+            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                {editable && confirmDeleteId !== e.id && (
+                    <button type="button" onClick={() => openEdit(e)} style={buttonStyle('ghost')} title="Edit">
+                        <Pencil size={15} />
+                    </button>
+                )}
+                {editable && (
+                    <ConfirmDelete
+                        confirming={confirmDeleteId === e.id}
+                        onAsk={() => setConfirmDeleteId(e.id)}
+                        onConfirm={() => remove(e.id)}
+                        onCancel={() => setConfirmDeleteId(null)}
+                        icon={<Trash2 size={15} />}
+                    />
+                )}
+            </td>
+        </tr>
+    );
+
+    return (
+        <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', marginBottom: '1rem', fontSize: '0.85rem', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+                <span>Members with time off: <strong style={{ color: 'white' }}>{summaries.length}</strong></span>
+                <span>Total days: <strong style={{ color: 'white' }}>{formatDays(teamTotal)}</strong></span>
+                {teamUnscheduled > 0 && <span>Dates TBD: <strong style={{ color: 'white' }}>{formatDays(teamUnscheduled)}</strong></span>}
+                {editable && (
+                    <button type="button" onClick={() => openNew()} style={{ ...buttonStyle('primary'), marginLeft: 'auto' }}>
+                        <Plus size={16} /> Add time off
+                    </button>
+                )}
+            </div>
+
+            {canEdit && yearClosed && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
+                    <Lock size={14} /> {year} is closed, so its entries are read-only. Reopen it on the Annual Leave view to make corrections.
+                </div>
+            )}
+
+            <ErrorText>{actionError}</ErrorText>
+            {renderForm()}
+
+            {entries.length === 0 ? (
+                <EmptyState>No time off recorded for {year}.</EmptyState>
+            ) : (
+                <div className="table-container" style={{ marginTop: 0 }}>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Member</th>
+                                {usedTypes.map(t => <th key={t}>{t}</th>)}
+                                <th>Scheduled</th>
+                                <th>Dates TBD</th>
+                                <th>Total</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {summaries.map(m => {
+                                const open = expanded.has(m.member);
+                                const missing = m.entries.filter(e => e.type === SICK_TYPE && !e.medicalReport).length;
+                                return (
+                                    <React.Fragment key={m.member}>
+                                        <tr onClick={() => toggleExpanded(m.member)} style={{ cursor: 'pointer' }}>
+                                            <td style={{ fontWeight: 600 }}>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                                                    {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                                                    {m.member}
+                                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 400 }}>
+                                                        · {m.entries.length} entr{m.entries.length === 1 ? 'y' : 'ies'}
+                                                    </span>
+                                                    {missing > 0 && <Pill color="#f59e0b" title="Sick leave without a medical report">{missing} report{missing === 1 ? '' : 's'} missing</Pill>}
+                                                </span>
+                                            </td>
+                                            {usedTypes.map(t => (
+                                                <td key={t} style={{ color: m.byType[t] ? undefined : 'var(--text-muted)' }}>{m.byType[t] || '–'}</td>
+                                            ))}
+                                            <td>{m.scheduled || '–'}</td>
+                                            <td style={{ color: m.unscheduled ? 'var(--warning)' : 'var(--text-muted)' }}>{m.unscheduled || '–'}</td>
+                                            <td style={{ fontWeight: 700 }}>{m.total}</td>
+                                            <td style={{ textAlign: 'right' }}>
+                                                {editable && ctx.membersByName.has(m.member) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={ev => { ev.stopPropagation(); openNew(m.member); }}
+                                                        style={buttonStyle('ghost')}
+                                                        title={`Add time off for ${m.member}`}
+                                                    >
+                                                        <Plus size={15} />
+                                                    </button>
+                                                )}
+                                            </td>
+                                        </tr>
+                                        {open && (
+                                            <tr>
+                                                <td colSpan={usedTypes.length + 5} style={{ background: 'rgba(15,23,42,0.45)', padding: '0.5rem 1rem 1rem 2.25rem' }}>
+                                                    <table>
+                                                        <thead>
+                                                            <tr>
+                                                                <th>Dates</th>
+                                                                <th>Type</th>
+                                                                <th>Days</th>
+                                                                <th>Note</th>
+                                                                <th></th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>{m.entries.map(renderEntryRow)}</tbody>
+                                                    </table>
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </React.Fragment>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default EntriesPanel;
