@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 server/data/
+server/app-data/
 
 # Environment variables
 .env
