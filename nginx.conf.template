@@ -2,10 +2,31 @@ server {
     listen 80;
     server_name localhost;
 
+    # Basic hardening
+    add_header X-Frame-Options DENY always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+    server_tokens off;
+
+    # Hashed build files never change: cache them for good.
+    # (add_header in a location replaces the server-level ones, so they are repeated.)
+    location /assets/ {
+        root /usr/share/nginx/html;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Frame-Options DENY always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy same-origin always;
+    }
+
+    # The page itself is always revalidated, so a new deployment is picked up on the next load.
     location / {
         root /usr/share/nginx/html;
         index index.html index.htm;
         try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache" always;
+        add_header X-Frame-Options DENY always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy same-origin always;
     }
 
     location /api/ {

@@ -3,12 +3,18 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile
-    ports:
-      - "${SERVER_PORT:-3001}:${SERVER_PORT:-3001}"
+    # Not published on the host: only reachable through the frontend's nginx (/api).
+    expose:
+      - "${SERVER_PORT:-3001}"
     env_file:
       - .env
+    environment:
+      - APP_DATA_DIR=/app/server/app-data
     volumes:
+      # Jira cache: disposable, rebuilt from Jira when empty.
       - cache-data:/app/server/data
+      # Accounts + time-off data + daily backups (app-data/backups). DO NOT DELETE; back it up off-host.
+      - app-data:/app/server/app-data
     restart: unless-stopped
 
   frontend:
@@ -16,6 +22,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
+        # Always same-server: nginx serves the API at /api (VITE_API_URL in .env is for yarn dev only)
         - VITE_API_URL=/api
         - VITE_PROJECT_TITLE=${VITE_PROJECT_TITLE}
     ports:
@@ -28,3 +35,4 @@ services:
 
 volumes:
   cache-data:
+  app-data:
