@@ -101,6 +101,14 @@ export interface TimeOffData {
     settings: LeaveSettings;
     lebaneseRules: LeaveRules;
     types: string[];
+    /** People in the Jira data (admin and HR only), to add as members. */
+    jiraPeople?: JiraPerson[];
+}
+
+export interface JiraPerson {
+    name: string;
+    /** Latest date seen on any of their tasks (YYYY-MM-DD), or null if none. */
+    lastActive: string | null;
 }
 
 export const timeOffApi = {

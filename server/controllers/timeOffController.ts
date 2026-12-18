@@ -2,6 +2,33 @@ import type { Request, Response } from 'express';
 import * as timeOff from '../models/timeOff.js';
 import type { TimeOffInput, TeamMemberInput, CarryoverInput, LeaveRules, LeaveSettings, Policy, PublicHoliday, ClosureRow } from '../models/timeOff.js';
 import { actor } from '../middleware/auth.js';
+import { getTasks } from '../models/database.js';
+
+export interface JiraPerson {
+    name: string;
+    /** Latest date seen on any of their tasks (YYYY-MM-DD), or null if none. */
+    lastActive: string | null;
+}
+
+/**
+ * Everyone in the cached Jira tasks, as the dashboards count developers: the task assignee
+ * or anyone who held a workflow stage. Lets HR add them as time-off members.
+ */
+const jiraPeople = (): JiraPerson[] => {
+    const latest = new Map<string, string>();
+    const see = (name: string | undefined, ...dates: (string | undefined)[]) => {
+        const who = name?.trim();
+        if (!who || who === 'Unassigned') return; // the sync's placeholder for "no assignee"
+        const day = dates.filter((d): d is string => !!d).map(d => d.slice(0, 10)).sort().pop() || '';
+        if (!latest.has(who) || day > latest.get(who)!) latest.set(who, day);
+    };
+    for (const t of getTasks()) {
+        see(t.AssigneeName, t.Created, t.SprintEnd, ...t.Stages.map(s => s.end || s.start));
+        for (const s of t.Stages) see(s.assignee, s.end, s.start);
+    }
+    return Array.from(latest, ([name, day]) => ({ name, lastActive: day || null }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+};
 
 type Parsed<T> = { error: string } | { value: T };
 
@@ -236,6 +263,7 @@ export const getTimeOffData = (req: Request, res: Response) => {
             members: timeOff.listMembers(),
             carryovers: timeOff.listCarryovers(),
             closures: timeOff.listClosures(),
+            jiraPeople: jiraPeople(),
         });
     }
     const own = user.memberName;

@@ -42,6 +42,20 @@ const MembersPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
         return Array.from(names).sort();
     }, [data.entries, ctx.membersByName]);
 
+    // People in Jira who aren't members yet (names compared ignoring case), split by recent activity.
+    const [showInactive, setShowInactive] = useState(false);
+    const fromJira = useMemo(() => {
+        const known = new Set([...data.members.map(m => m.name), ...withoutProfile].map(n => n.toLowerCase()));
+        const toAdd = (data.jiraPeople || []).filter(p => !known.has(p.name.toLowerCase()));
+        const cutoff = new Date();
+        cutoff.setFullYear(cutoff.getFullYear() - 1);
+        const since = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, '0')}-${String(cutoff.getDate()).padStart(2, '0')}`;
+        return {
+            active: toAdd.filter(p => p.lastActive && p.lastActive >= since),
+            inactive: toAdd.filter(p => !p.lastActive || p.lastActive < since),
+        };
+    }, [data.jiraPeople, data.members, withoutProfile]);
+
     const openNew = (name = '') => {
         setForm({ id: null, name, startDate: '', endDate: '', policy: 'lebanese', trackingFromYear: '', openingDays: '' });
         setFormError(null);
@@ -189,6 +203,41 @@ const MembersPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                             </button>
                         ))}
                     </div>
+                </div>
+            )}
+
+            {(fromJira.active.length > 0 || fromJira.inactive.length > 0) && (
+                <div style={{ marginBottom: '1.25rem', padding: '0.75rem 1rem', border: '1px solid rgba(99,102,241,0.4)', borderRadius: '8px', background: 'rgba(99,102,241,0.06)' }}>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+                        In Jira but not set up for time off. Click a name to add their start date:
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        {fromJira.active.map(p => (
+                            <button key={p.name} type="button" onClick={() => openNew(p.name)} style={buttonStyle('secondary')}>
+                                <UserPlus size={14} /> {p.name}
+                            </button>
+                        ))}
+                        {fromJira.active.length === 0 && <span style={{ ...mutedText, fontSize: '0.8rem' }}>Nobody active in the last year.</span>}
+                    </div>
+                    {fromJira.inactive.length > 0 && (
+                        <div style={{ marginTop: '0.75rem' }}>
+                            <button type="button" onClick={() => setShowInactive(v => !v)} style={{ ...buttonStyle('ghost'), padding: 0, fontSize: '0.8rem' }}>
+                                {showInactive ? 'Hide' : 'Show'} {fromJira.inactive.length} not active in Jira in the last year
+                            </button>
+                            {showInactive && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
+                                    {fromJira.inactive.map(p => (
+                                        <button key={p.name} type="button" onClick={() => openNew(p.name)} style={buttonStyle('ghost')}>
+                                            <UserPlus size={14} /> {p.name}
+                                            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                                {p.lastActive ? ` · last seen ${formatShortDate(p.lastActive)}` : ''}
+                                            </span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
             )}
 
