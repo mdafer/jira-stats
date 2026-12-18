@@ -18,15 +18,43 @@ interface FormState {
     disabled: boolean;
 }
 
+/**
+ * Copies text. The Clipboard API only exists on HTTPS pages and localhost, so on a plain
+ * http:// address fall back to copying from a temporary, selected text field.
+ */
+async function copyText(text: string): Promise<boolean> {
+    if (window.isSecureContext && navigator.clipboard) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch { /* fall through to the fallback */ }
+    }
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.style.position = 'fixed';
+    field.style.top = '-1000px';
+    document.body.appendChild(field);
+    field.select();
+    try {
+        return document.execCommand('copy');
+    } catch {
+        return false;
+    } finally {
+        field.remove();
+    }
+}
+
 /** Shows a one-time password once, with a copy button. */
 const OneTimePassword: React.FC<{ username: string; password: string; onClose: () => void }> = ({ username, password, onClose }) => {
-    const [copied, setCopied] = useState(false);
-    const copy = async () => {
-        try {
-            await navigator.clipboard.writeText(password);
-            setCopied(true);
-        } catch { /* clipboard unavailable: the password is visible to copy by hand */ }
-    };
+    const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+    useEffect(() => {
+        if (status !== 'copied') return;
+        const t = setTimeout(() => setStatus('idle'), 2000);
+        return () => clearTimeout(t);
+    }, [status]);
+    const copy = async () => setStatus((await copyText(password)) ? 'copied' : 'failed');
+    const copied = status === 'copied';
     return (
         <div style={{ border: '1px solid rgba(16,185,129,0.5)', background: 'rgba(16,185,129,0.08)', borderRadius: '12px', padding: '1rem 1.25rem', marginBottom: '1.5rem' }}>
             <div style={{ fontSize: '0.85rem', marginBottom: '0.5rem' }}>
@@ -39,6 +67,7 @@ const OneTimePassword: React.FC<{ username: string; password: string; onClose: (
                 </button>
                 <button type="button" onClick={onClose} style={buttonStyle('ghost')}>Done</button>
             </div>
+            {status === 'failed' && <ErrorText>Couldn't copy automatically. Select the password and copy it by hand.</ErrorText>}
         </div>
     );
 };
