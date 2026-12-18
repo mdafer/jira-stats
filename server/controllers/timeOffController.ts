@@ -281,6 +281,34 @@ export const createTimeOff = (req: Request, res: Response) => {
     if (input) handle(res, () => res.status(201).json({ entry: timeOff.createEntry(input, actor(req)) }));
 };
 
+/** Time off running into the next year: the parts, one per year, saved together. */
+export const saveSplitTimeOff = (req: Request, res: Response) => {
+    const body = asBody(req.body);
+    const id = body.id === null || body.id === undefined ? null : parseIntParam(String(body.id));
+    if (body.id != null && id === null) return void res.status(400).json({ error: 'Invalid id' });
+    if (!Array.isArray(body.parts) || body.parts.length < 2 || body.parts.length > 3) {
+        return void res.status(400).json({ error: 'Send two or three parts, one per year' });
+    }
+    const parts: TimeOffInput[] = [];
+    for (const raw of body.parts) {
+        const part = validated(res, parseEntry(raw));
+        if (!part) return;
+        if (!part.startDate || !part.endDate) return void res.status(400).json({ error: 'Each part needs dates' });
+        parts.push(part);
+    }
+    for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        if (p.member !== parts[0].member || p.type !== parts[0].type) {
+            return void res.status(400).json({ error: 'All parts must be for the same member and type' });
+        }
+        const next = parts[i + 1];
+        if (next && (p.endDate !== `${p.year}-12-31` || next.startDate !== `${p.year + 1}-01-01`)) {
+            return void res.status(400).json({ error: 'Parts must follow on from each other at the turn of the year' });
+        }
+    }
+    handle(res, () => res.status(id === null ? 201 : 200).json({ entries: timeOff.saveSplitEntries(id, parts, actor(req)) }));
+};
+
 export const updateTimeOff = (req: Request, res: Response) => {
     const id = parseIntParam(req.params.id);
     if (id === null) return void res.status(400).json({ error: 'Invalid id' });

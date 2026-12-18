@@ -216,6 +216,16 @@ export const updateEntry = (id: number, input: TimeOffInput, changedBy: string):
         return after;
     });
 
+/**
+ * Time off that runs into the next year, saved as one entry per year, all or nothing. With an id,
+ * that entry becomes the first part and the others are added.
+ */
+export const saveSplitEntries = (id: number | null, parts: TimeOffInput[], changedBy: string): TimeOffEntry[] =>
+    inTransaction(() => [
+        id === null ? createEntry(parts[0], changedBy) : updateEntry(id, parts[0], changedBy),
+        ...parts.slice(1).map(p => createEntry(p, changedBy)),
+    ]);
+
 /** Soft delete: the row is kept so the log can always show what was removed. */
 export const deleteEntry = (id: number, changedBy: string) =>
     inTransaction(() => {

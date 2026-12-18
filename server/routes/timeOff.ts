@@ -13,6 +13,7 @@ const manage = [requireAuth, requireRole('admin', 'hr')];
 router.get('/time-off/log', ...manage, c.listLog);
 
 router.post('/time-off/entries', ...manage, c.createTimeOff);
+router.post('/time-off/entries/split', ...manage, c.saveSplitTimeOff);
 router.put('/time-off/entries/:id', ...manage, c.updateTimeOff);
 router.delete('/time-off/entries/:id', ...manage, c.deleteTimeOff);
 

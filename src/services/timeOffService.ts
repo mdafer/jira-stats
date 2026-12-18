@@ -117,6 +117,8 @@ export const timeOffApi = {
 
     createEntry: (input: TimeOffInput) => api('POST', '/time-off/entries', input),
     updateEntry: (id: number, input: TimeOffInput) => api('PUT', `/time-off/entries/${id}`, input),
+    /** Time off running into the next year: one part per year, saved together (id = entry being edited). */
+    saveSplitEntries: (id: number | null, parts: TimeOffInput[]) => api('POST', '/time-off/entries/split', { id, parts }),
     deleteEntry: (id: number) => api('DELETE', `/time-off/entries/${id}`),
 
     createMember: (input: TeamMemberInput) => api('POST', '/time-off/members', input),

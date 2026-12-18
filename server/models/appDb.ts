@@ -148,9 +148,23 @@ export const initAppDatabase = () => {
     `);
 };
 
-/** Runs fn inside a transaction so a change and its audit row are written together. */
+let transactionDepth = 0;
+
+/**
+ * Runs fn inside a transaction so a change and its audit row are written together. Nested calls
+ * join the outer transaction, so several changes can be saved all-or-nothing.
+ */
 export const inTransaction = <T>(fn: () => T): T => {
+    if (transactionDepth > 0) {
+        transactionDepth++;
+        try {
+            return fn();
+        } finally {
+            transactionDepth--;
+        }
+    }
     db.exec('BEGIN');
+    transactionDepth = 1;
     try {
         const result = fn();
         db.exec('COMMIT');
@@ -158,6 +172,8 @@ export const inTransaction = <T>(fn: () => T): T => {
     } catch (e) {
         db.exec('ROLLBACK');
         throw e;
+    } finally {
+        transactionDepth = 0;
     }
 };
 

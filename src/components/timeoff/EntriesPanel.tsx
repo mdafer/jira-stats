@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, ChevronDown, ChevronRight, AlertTriangle, FileCheck2, FileX2, Lock } from 'lucide-react';
 import { timeOffApi, type TimeOffEntry, type TimeOffInput } from '../../services/timeOffService';
-import { formatDays, formatEntryDates, isDated, summarizeByMember, toIsoDate, typesInUse, workDaysBetween } from '../../utils/timeOffUtils';
+import { formatDays, formatEntryDates, isDated, splitByYear, summarizeByMember, toIsoDate, typesInUse, workDaysBetween } from '../../utils/timeOffUtils';
 import { ANNUAL_LEAVE_TYPE, SICK_TYPE } from '../../utils/leavePolicy';
 import { employedIn, type TimeOffCtx } from './context';
 import { ConfirmDelete, EmptyState, ErrorText, FormBox, HelpTip, Pill, TypeBadge } from './ui';
@@ -16,6 +16,8 @@ interface FormState {
     endDate: string;
     year: number;
     days: string;
+    /** When the dates run into the next year: days for each year's part. */
+    splitDays: string[];
     note: string;
     medicalReport: boolean;
     medicalReportRef: string;
@@ -27,7 +29,7 @@ const emptyForm = (year: number, workDays: number[], holidays: ReadonlySet<strin
     const base = now.getFullYear() === year ? toIsoDate(now) : `${year}-01-01`;
     return {
         id: null, member, type: ANNUAL_LEAVE_TYPE, datesKnown: true, startDate: base, endDate: base, year,
-        days: String(workDaysBetween(base, base, workDays, holidays)), note: '', medicalReport: false, medicalReportRef: '',
+        days: String(workDaysBetween(base, base, workDays, holidays)), splitDays: [], note: '', medicalReport: false, medicalReportRef: '',
     };
 };
 
@@ -40,6 +42,7 @@ const formFromEntry = (e: TimeOffEntry): FormState => ({
     endDate: e.endDate || `${e.year}-01-01`,
     year: e.year,
     days: String(e.days),
+    splitDays: [],
     note: e.note,
     medicalReport: e.medicalReport,
     medicalReportRef: e.medicalReportRef,
@@ -74,7 +77,11 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
             if (patch.startDate && next.endDate < next.startDate) next.endDate = next.startDate;
             if (patch.endDate && next.startDate > next.endDate) next.startDate = next.endDate;
             if (next.datesKnown && (patch.startDate || patch.endDate || patch.datesKnown || (patch.type && !prev.datesKnown))) {
-                next.days = String(workDaysBetween(next.startDate, next.endDate, workDays, holidaySet));
+                // Each year's part is pre-filled with its own working days.
+                const parts = splitByYear(next.startDate, next.endDate);
+                const counts = parts.map(p => workDaysBetween(p.startDate, p.endDate, workDays, holidaySet));
+                next.splitDays = parts.length > 1 ? counts.map(String) : [];
+                next.days = String(counts.reduce((a, b) => a + b, 0));
             }
             return next;
         });
@@ -138,15 +145,28 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
         };
         if (!input.member) return setFormError('Choose a member.');
         if (employmentWarning) return setFormError(employmentWarning);
-        if (!Number.isFinite(days) || days <= 0) return setFormError('Days must be greater than 0.');
-        if (Math.round(days * 2) !== days * 2) return setFormError('Days must be in half-day steps (e.g. 0.5, 1, 2.5).');
-        if (form.datesKnown && form.startDate.slice(0, 4) !== form.endDate.slice(0, 4)) {
-            return setFormError('An entry cannot span two years — split it into one entry per year.');
+        const spansYears = form.datesKnown && form.startDate.slice(0, 4) !== form.endDate.slice(0, 4);
+        if (!spansYears && (!Number.isFinite(days) || days <= 0)) return setFormError('Days must be greater than 0.');
+        if (!spansYears && Math.round(days * 2) !== days * 2) return setFormError('Days must be in half-day steps (e.g. 0.5, 1, 2.5).');
+
+        // Time off running into the next year is saved as one entry per year.
+        const parts = form.datesKnown ? splitByYear(form.startDate, form.endDate) : [];
+        let splitInputs: TimeOffInput[] | null = null;
+        if (parts.length > 3) return setFormError('Time off can run into the next year, but not span more than three years.');
+        if (parts.length > 1) {
+            splitInputs = [];
+            for (const [i, p] of parts.entries()) {
+                const d = Number(form.splitDays[i]);
+                if (!Number.isFinite(d) || d <= 0) return setFormError(`Days in ${p.year} must be greater than 0.`);
+                if (Math.round(d * 2) !== d * 2) return setFormError(`Days in ${p.year} must be in half-day steps.`);
+                splitInputs.push({ ...input, year: p.year, startDate: p.startDate, endDate: p.endDate, days: d });
+            }
         }
 
         setSaving(true);
         try {
-            if (form.id === null) await timeOffApi.createEntry(input);
+            if (splitInputs) await timeOffApi.saveSplitEntries(form.id, splitInputs);
+            else if (form.id === null) await timeOffApi.createEntry(input);
             else await timeOffApi.updateEntry(form.id, input);
             setExpanded(prev => new Set(prev).add(input.member));
             setForm(null);
@@ -182,6 +202,7 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
         if (!form) return null;
         const isEdit = form.id !== null;
         const isSick = form.type === SICK_TYPE;
+        const yearParts = form.datesKnown ? splitByYear(form.startDate, form.endDate) : [];
         return (
             <FormBox title={isEdit ? 'Edit time off' : 'Add time off'} onClose={() => setForm(null)}>
                 {!isSick && (
@@ -247,19 +268,44 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                         </label>
                     )}
 
-                    <label style={{ ...labelStyle, width: 110 }}>
-                        Working days
-                        <input
-                            type="number"
-                            min={0.5}
-                            step={0.5}
-                            value={form.days}
-                            onChange={e => updateForm({ days: e.target.value })}
-                            style={inputStyle}
-                            title={form.datesKnown ? 'Work days in the range; adjust for half days or holidays' : 'Number of days off'}
-                        />
-                    </label>
+                    {yearParts.length > 1 ? yearParts.map((p, i) => (
+                        <label key={p.year} style={{ ...labelStyle, width: 120 }}>
+                            Days in {p.year}
+                            <input
+                                type="number"
+                                min={0.5}
+                                step={0.5}
+                                value={form.splitDays[i] ?? ''}
+                                onChange={e => {
+                                    const splitDays = [...form.splitDays];
+                                    splitDays[i] = e.target.value;
+                                    updateForm({ splitDays });
+                                }}
+                                style={inputStyle}
+                                title={`Working days from ${formatEntryDates(p)}; adjust for half days`}
+                            />
+                        </label>
+                    )) : (
+                        <label style={{ ...labelStyle, width: 110 }}>
+                            Working days
+                            <input
+                                type="number"
+                                min={0.5}
+                                step={0.5}
+                                value={form.days}
+                                onChange={e => updateForm({ days: e.target.value })}
+                                style={inputStyle}
+                                title={form.datesKnown ? 'Work days in the range; adjust for half days or holidays' : 'Number of days off'}
+                            />
+                        </label>
+                    )}
                 </div>
+                {yearParts.length > 1 && (
+                    <div style={{ fontSize: '0.8rem', color: 'var(--accent)', marginTop: '0.6rem' }}>
+                        Runs into {yearParts[yearParts.length - 1].year}: saved as {yearParts.length} entries, one per year
+                        ({yearParts.map(p => formatEntryDates(p)).join(' and ')}), so each counts against its own year.
+                    </div>
+                )}
 
                 {isSick && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-end', marginTop: '1rem' }}>

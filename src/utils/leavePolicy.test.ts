@@ -226,3 +226,12 @@ describe('working days', () => {
         assert.equal(workDaysBetween('2026-03-08', '2026-03-02', MON_FRI), 0);
     });
 });
+
+it('splitByYear cuts a range at the new year', async () => {
+    const { splitByYear } = await import('./timeOffUtils.ts');
+    assert.deepEqual(splitByYear('2026-12-28', '2027-01-05'), [
+        { year: 2026, startDate: '2026-12-28', endDate: '2026-12-31' },
+        { year: 2027, startDate: '2027-01-01', endDate: '2027-01-05' },
+    ]);
+    assert.deepEqual(splitByYear('2026-03-02', '2026-03-06'), [{ year: 2026, startDate: '2026-03-02', endDate: '2026-03-06' }]);
+});

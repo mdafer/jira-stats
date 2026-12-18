@@ -36,6 +36,20 @@ export const workDaysBetween = (startIso: string, endIso: string, workDays: numb
 
 export const isDated = (e: TimeOffEntry) => !!(e.startDate && e.endDate);
 
+/** A date range cut at each new year: time off is recorded per calendar year. */
+export const splitByYear = (startIso: string, endIso: string): { year: number; startDate: string; endDate: string }[] => {
+    const parts: { year: number; startDate: string; endDate: string }[] = [];
+    if (!startIso || !endIso || startIso > endIso) return parts;
+    for (let y = Number(startIso.slice(0, 4)); y <= Number(endIso.slice(0, 4)); y++) {
+        parts.push({
+            year: y,
+            startDate: y === Number(startIso.slice(0, 4)) ? startIso : `${y}-01-01`,
+            endDate: y === Number(endIso.slice(0, 4)) ? endIso : `${y}-12-31`,
+        });
+    }
+    return parts;
+};
+
 export interface MemberSummary {
     member: string;
     total: number;
