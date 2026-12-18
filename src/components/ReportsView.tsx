@@ -177,7 +177,8 @@ const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays, onRefreshIds,
     const toggleColumn = (key: ColumnKey) => {
         setColumns(prev => {
             const next = new Set(prev);
-            next.has(key) ? next.delete(key) : next.add(key);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
             return next;
         });
     };
@@ -321,7 +322,7 @@ const ReportsView: React.FC<ReportsViewProps> = ({ data, workDays, onRefreshIds,
                         document: { run: { font: REPORT_FONT } },
                     },
                 },
-                sections: [{ children: docChildren as any }],
+                sections: [{ children: docChildren }],
             });
 
             const blob = await Packer.toBlob(doc);

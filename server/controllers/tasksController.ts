@@ -20,7 +20,8 @@ export const getTasks = async (_req: Request, res: Response) => {
         const newMetadata = database.getMetadata();
 
         res.json({ tasks: fetchedTasks, metadata: newMetadata, fromCache: false });
-    } catch (err: any) {
+    } catch (e) {
+        const err = e instanceof Error ? e : new Error(String(e));
         console.error('[getTasks] Jira fetch failed:', err.message);
         res.status(502).json({ error: err.message, tasks: [], metadata: null });
     }
@@ -35,7 +36,8 @@ export const refreshTasks = async (_req: Request, res: Response) => {
         const metadata = database.getMetadata();
 
         res.json({ tasks: database.getTasks(), metadata, fromCache: false });
-    } catch (err: any) {
+    } catch (e) {
+        const err = e instanceof Error ? e : new Error(String(e));
         console.error('[refreshTasks] Jira fetch failed:', err.message);
         res.status(502).json({ error: err.message });
     }
@@ -58,7 +60,8 @@ export const refreshTasksByIds = async (req: Request, res: Response) => {
         const metadata = database.getMetadata();
 
         res.json({ tasks: database.getTasks(), metadata, fromCache: false });
-    } catch (err: any) {
+    } catch (e) {
+        const err = e instanceof Error ? e : new Error(String(e));
         console.error('[refreshTasksByIds] Jira fetch failed:', err.message);
         res.status(502).json({ error: err.message });
     }

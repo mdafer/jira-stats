@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ArrowLeft, ChevronRight, Info } from 'lucide-react';
 import type { JiraTask, Metrics, SelectedSprintInfo } from '../types/jira';
 import { round1dec, workDayDurationFromIntervals, formatIdleDayRanges } from '../utils/dateUtils';
@@ -55,10 +55,15 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
         }
     }, [initialSprint, initialUser, metrics.sprintStats, data]);
 
+    // Reset the filters when another sprint is opened, keeping a developer filter that came from the URL.
+    // initialUser is read through a ref so that this only runs on a sprint change, as before.
+    const initialUserRef = useRef(initialUser);
+    useEffect(() => { initialUserRef.current = initialUser; }, [initialUser]);
+    const selectedSprintName = selectedSprint?.name;
     useEffect(() => {
-        if (!initialUser) setGanttDevFilter(null);
+        if (!initialUserRef.current) setGanttDevFilter(null);
         setShowTimeExceededOnly(false);
-    }, [selectedSprint?.name]);
+    }, [selectedSprintName]);
 
     // Pre-compute sprint list rows for sorting
     const sprintRows = useMemo(() => metrics.sprintStats.map(sprint => {
@@ -237,8 +242,8 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
 
     const devIdleRows = useMemo(() => {
         if (!selectedSprint || sStart === Infinity || sEnd === -Infinity) return [];
-        return Object.values(displayDevData).map((stats: any) => {
-            const devTasks = selectedSprint.tasks.filter(t => (t.AssigneeName === stats.name || t.Stages.some((s: any) => s.assignee === stats.name)));
+        return Object.values(displayDevData).map(stats => {
+            const devTasks = selectedSprint.tasks.filter(t => (t.AssigneeName === stats.name || t.Stages.some(s => s.assignee === stats.name)));
             const IN_PROGRESS_KEYWORDS = ['in progress', 'in development'];
             const idleDates: Date[] = [];
 
@@ -274,7 +279,7 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
 
     const devTaskRows = useMemo(() => {
         if (!selectedDevDataFromDisplay || !selectedSprint) return [];
-        return Object.entries(selectedDevDataFromDisplay.taskIntervals).map(([taskId, intervals]: any) => {
+        return Object.entries(selectedDevDataFromDisplay.taskIntervals).map(([taskId, intervals]) => {
             const task = selectedSprint.tasks.find(t => t.ID === taskId);
             const timeSpent = round1dec(workDayDurationFromIntervals(intervals, workDays));
             return { taskId, task, epic: task?.Epic || '', points: task?.StoryPoints || 0, timeSpent, intervals };

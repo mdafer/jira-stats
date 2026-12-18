@@ -1,6 +1,7 @@
 import { dateDiffDays } from './dateUtils.js';
+import type { JiraIssue } from '../types/jiraApi.js';
 
-export const populateStages = (issue: any) => {
+export const populateStages = (issue: JiraIssue) => {
     const histories = issue.changelog?.histories || [];
     const created = new Date(issue.fields.created);
     const nowAt = new Date();
@@ -13,12 +14,12 @@ export const populateStages = (issue: any) => {
     const rawIntervals: { status: string; start: Date; end: Date; duration: number; assignee: string }[] = [];
 
     // Sort histories by date
-    const sortedHistories = [...histories].sort((a: any, b: any) => new Date(a.created).getTime() - new Date(b.created).getTime());
+    const sortedHistories = [...histories].sort((a, b) => new Date(a.created).getTime() - new Date(b.created).getTime());
 
-    sortedHistories.forEach((h: any) => {
+    sortedHistories.forEach(h => {
         const hDate = new Date(h.created);
-        const statusChange = h.items.find((item: any) => item.field === 'status');
-        const assigneeChange = h.items.find((item: any) => item.field === 'assignee');
+        const statusChange = h.items.find(item => item.field === 'status');
+        const assigneeChange = h.items.find(item => item.field === 'assignee');
 
         if (statusChange || assigneeChange) {
             const duration = dateDiffDays(lastDate, hDate);
@@ -30,7 +31,7 @@ export const populateStages = (issue: any) => {
                 assignee: currentAssignee
             });
 
-            if (statusChange) currentStatus = statusChange.toString;
+            if (statusChange) currentStatus = statusChange.toString || currentStatus;
             if (assigneeChange) currentAssignee = assigneeChange.toString || 'Unassigned';
             lastDate = hDate;
         }

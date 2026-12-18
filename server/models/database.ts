@@ -59,12 +59,12 @@ export const getTasks = (): JiraTask[] => {
 };
 
 export const getMetadata = (): CacheMetadata | null => {
-    const row = db.prepare('SELECT last_fetch, total_tasks, jql FROM cache_metadata WHERE key = ?').get('main') as any;
+    const row = db.prepare('SELECT last_fetch, total_tasks, jql FROM cache_metadata WHERE key = ?').get('main');
     if (!row) return null;
     return {
-        lastFetch: row.last_fetch,
-        totalTasks: row.total_tasks,
-        jql: row.jql
+        lastFetch: Number(row.last_fetch),
+        totalTasks: Number(row.total_tasks),
+        jql: String(row.jql ?? '')
     };
 };
 

@@ -1,7 +1,9 @@
 import type { JiraTask, SprintInfo } from '../types/jira.js';
+import type { JiraIssue, JiraSearchResponse, JiraSprintField } from '../types/jiraApi.js';
 import { populateStages } from '../utils/jiraUtils.js';
 
-const JIRA_DOMAIN = process.env.JIRA_DOMAIN || '';
+// Read when used, not at import: index.ts loads .env after its imports have been evaluated.
+const jiraDomain = () => (process.env.JIRA_DOMAIN || '').replace(/\/+$/, '');
 
 export const fetchJiraIssues = async (
     onProgress?: (fetched: number, total: number) => void,
@@ -10,6 +12,8 @@ export const fetchJiraIssues = async (
     const email = process.env.JIRA_EMAIL || '';
     const token = process.env.JIRA_TOKEN || '';
     const jql = jqlOverride || process.env.JIRA_JQL || 'project = "AM" order by created DESC';
+    const JIRA_DOMAIN = jiraDomain();
+    if (!JIRA_DOMAIN) throw new Error('JIRA_DOMAIN is not set');
 
     const basicAuth = Buffer.from(`${email}:${token}`).toString('base64');
 
@@ -28,7 +32,7 @@ export const fetchJiraIssues = async (
     };
 
     const batchSize = 100;
-    let allIssues: any[] = [];
+    let allIssues: JiraIssue[] = [];
     let useBearer = false;
     const maxIterations = 50;
     let iteration = 0;
@@ -60,14 +64,14 @@ export const fetchJiraIssues = async (
             throw new Error(`API ${response.status}: ${errorText.substring(0, 100)}`);
         }
 
-        const result = await response.json();
+        const result = (await response.json()) as JiraSearchResponse;
         const currentBatchSize = result.issues?.length || 0;
 
         if (currentBatchSize === 0) {
             break;
         }
 
-        const newIssues = result.issues.filter((issue: any) => !allIssues.some(existing => existing.key === issue.key));
+        const newIssues = (result.issues || []).filter(issue => !allIssues.some(existing => existing.key === issue.key));
 
         if (newIssues.length === 0) {
             break;
@@ -92,7 +96,7 @@ export const fetchJiraIssues = async (
     return allIssues.map(issue => transformIssue(issue));
 };
 
-const transformIssue = (issue: any): JiraTask => {
+const transformIssue = (issue: JiraIssue): JiraTask => {
     const intervals = populateStages(issue);
     const stageObj: Record<string, number> = {};
 
@@ -125,15 +129,15 @@ const transformIssue = (issue: any): JiraTask => {
     Object.keys(issue.fields).forEach(key => {
         // Detect Sprint
         if (key.includes('customfield_') && Array.isArray(issue.fields[key])) {
-            const arr = issue.fields[key];
+            const arr = issue.fields[key] as JiraSprintField[];
             const sprintData = arr[0];
             if (sprintData && sprintData.name) {
                 sprintName = sprintData.name;
                 sprintStart = sprintData.startDate;
                 sprintEnd = sprintData.endDate || sprintData.completeDate;
                 sprints = arr
-                    .filter((s: any) => s && s.name)
-                    .map((s: any) => ({
+                    .filter((s): s is JiraSprintField & { name: string } => !!s?.name)
+                    .map(s => ({
                         name: s.name,
                         startDate: s.startDate,
                         endDate: s.endDate || s.completeDate,
@@ -147,14 +151,15 @@ const transformIssue = (issue: any): JiraTask => {
         }
         // Detect Epic Link (classic Jira projects) - common custom field IDs
         if (!epicName && (key === 'customfield_10014' || key === 'customfield_10008') && issue.fields[key]) {
-            epicName = typeof issue.fields[key] === 'string' ? issue.fields[key] : issue.fields[key]?.name || '';
+            const epic = issue.fields[key];
+            epicName = typeof epic === 'string' ? epic : (epic as { name?: string } | null)?.name || '';
         }
     });
 
     return {
         ID: issue.key,
-        Link: `${JIRA_DOMAIN}/browse/${issue.key}`,
-        Name: issue.fields.summary,
+        Link: `${jiraDomain()}/browse/${issue.key}`,
+        Name: issue.fields.summary || '',
         Type: issue.fields.issuetype?.name || 'Task',
         Epic: epicName,
         AssigneeName: issue.fields.assignee?.displayName || 'Unassigned',

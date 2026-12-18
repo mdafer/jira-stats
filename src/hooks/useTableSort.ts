@@ -24,9 +24,12 @@ export const useTableSort = <T>(data: T[], defaultKey?: string, defaultDir: Sort
     const sorted = useMemo(() => {
         if (!sort) return data;
         const { key, direction } = sort;
-        return [...data].sort((a: any, b: any) => {
-            let aVal = typeof key === 'string' && key.includes('.') ? key.split('.').reduce((o, k) => o?.[k], a) : a[key];
-            let bVal = typeof key === 'string' && key.includes('.') ? key.split('.').reduce((o, k) => o?.[k], b) : b[key];
+        // Supports nested keys like "task.Epic".
+        const valueOf = (row: T): unknown =>
+            key.split('.').reduce<unknown>((o, k) => (o != null && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), row);
+        return [...data].sort((a, b) => {
+            const aVal = valueOf(a);
+            const bVal = valueOf(b);
 
             // Handle nullish
             if (aVal == null && bVal == null) return 0;
