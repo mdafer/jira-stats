@@ -33,6 +33,14 @@ const emptyForm = (year: number, workDays: number[], holidays: ReadonlySet<strin
     };
 };
 
+// While a date is typed the browser reports partial values (e.g. year 0002), so day counts are
+// only worked out once both dates are complete and in order.
+const plausibleDate = (iso: string) => /^\d{4}-\d{2}-\d{2}$/.test(iso) && Number(iso.slice(0, 4)) >= 1990 && Number(iso.slice(0, 4)) <= 2100;
+
+/** The range cut at each new year, or null while it is incomplete or reversed. */
+const rangeParts = (startIso: string, endIso: string) =>
+    plausibleDate(startIso) && plausibleDate(endIso) && startIso <= endIso ? splitByYear(startIso, endIso) : null;
+
 const formFromEntry = (e: TimeOffEntry): FormState => ({
     id: e.id,
     member: e.member,
@@ -74,11 +82,12 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
             const next = { ...prev, ...patch };
             // Sick leave always has dates: its pay coverage depends on when it was taken.
             if (next.type === SICK_TYPE) next.datesKnown = true;
-            if (patch.startDate && next.endDate < next.startDate) next.endDate = next.startDate;
-            if (patch.endDate && next.startDate > next.endDate) next.startDate = next.endDate;
-            if (next.datesKnown && (patch.startDate || patch.endDate || patch.datesKnown || (patch.type && !prev.datesKnown))) {
+            // Every value the date input emits is kept, even the empty or partial ones Chrome sends while a
+            // date is being typed: writing an older value back resets the input mid-typing. Neither date is
+            // moved to fit the other, and days are counted only once both dates are complete and in order.
+            const parts = rangeParts(next.startDate, next.endDate);
+            if (parts && parts.length <= 3 && next.datesKnown && ('startDate' in patch || 'endDate' in patch || patch.datesKnown || (patch.type && !prev.datesKnown))) {
                 // Each year's part is pre-filled with its own working days.
-                const parts = splitByYear(next.startDate, next.endDate);
                 const counts = parts.map(p => workDaysBetween(p.startDate, p.endDate, workDays, holidaySet));
                 next.splitDays = parts.length > 1 ? counts.map(String) : [];
                 next.days = String(counts.reduce((a, b) => a + b, 0));
@@ -100,7 +109,7 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
     };
 
     const overlapWarning = useMemo(() => {
-        if (!form || !form.datesKnown || !form.member.trim()) return null;
+        if (!form || !form.datesKnown || !form.member.trim() || !rangeParts(form.startDate, form.endDate)) return null;
         const clash = data.entries.find(e =>
             e.id !== form.id &&
             e.member === form.member.trim() &&
@@ -113,7 +122,7 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
 
     // Holidays falling inside the chosen range, to explain the pre-filled day count.
     const holidaysInRange = useMemo(() => {
-        if (!form || !form.datesKnown) return [];
+        if (!form || !form.datesKnown || !rangeParts(form.startDate, form.endDate)) return [];
         return data.settings.publicHolidays.filter(h => h.date >= form.startDate && h.date <= form.endDate);
     }, [form, data.settings.publicHolidays]);
 
@@ -121,6 +130,7 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
     const employmentWarning = useMemo(() => {
         const m = form && ctx.membersByName.get(form.member);
         if (!form || !m) return null;
+        if (form.datesKnown && !rangeParts(form.startDate, form.endDate)) return null;
         const first = form.datesKnown ? form.startDate : `${form.year}-12-31`;
         const last = form.datesKnown ? form.endDate : `${form.year}-01-01`;
         if (first < m.startDate) return `${m.name} only started on ${m.startDate}.`;
@@ -145,32 +155,40 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
         };
         if (!input.member) return setFormError('Choose a member.');
         if (employmentWarning) return setFormError(employmentWarning);
-        const spansYears = form.datesKnown && form.startDate.slice(0, 4) !== form.endDate.slice(0, 4);
-        if (!spansYears && (!Number.isFinite(days) || days <= 0)) return setFormError('Days must be greater than 0.');
-        if (!spansYears && Math.round(days * 2) !== days * 2) return setFormError('Days must be in half-day steps (e.g. 0.5, 1, 2.5).');
 
-        // Time off running into the next year is saved as one entry per year.
-        const parts = form.datesKnown ? splitByYear(form.startDate, form.endDate) : [];
-        let splitInputs: TimeOffInput[] | null = null;
+        const parts = form.datesKnown ? rangeParts(form.startDate, form.endDate) : [];
+        if (!parts) return setFormError('Check the dates: "To" must be a full date on or after "From".');
         if (parts.length > 3) return setFormError('Time off can run into the next year, but not span more than three years.');
+
+        // Time off running into the next year is saved as one entry per year. A year whose part has
+        // no working days (e.g. New Year's Day and a weekend) gets no entry.
+        let toSave: TimeOffInput[] = [input];
         if (parts.length > 1) {
-            splitInputs = [];
+            const withDays: TimeOffInput[] = [];
             for (const [i, p] of parts.entries()) {
-                const d = Number(form.splitDays[i]);
-                if (!Number.isFinite(d) || d <= 0) return setFormError(`Days in ${p.year} must be greater than 0.`);
+                const d = Number(form.splitDays[i] || 0);
+                if (!Number.isFinite(d) || d < 0) return setFormError(`Days in ${p.year} can't be negative.`);
                 if (Math.round(d * 2) !== d * 2) return setFormError(`Days in ${p.year} must be in half-day steps.`);
-                splitInputs.push({ ...input, year: p.year, startDate: p.startDate, endDate: p.endDate, days: d });
+                if (d > 0) withDays.push({ ...input, year: p.year, startDate: p.startDate, endDate: p.endDate, days: d });
             }
+            if (withDays.length === 0) return setFormError('There are no days to record: none of these dates is a working day.');
+            if (withDays.some((e, i) => i > 0 && e.year !== withDays[i - 1].year + 1)) {
+                return setFormError('Record the years separately: the middle year has no days.');
+            }
+            toSave = withDays;
+        } else {
+            if (!Number.isFinite(days) || days <= 0) return setFormError('Days must be greater than 0.');
+            if (Math.round(days * 2) !== days * 2) return setFormError('Days must be in half-day steps (e.g. 0.5, 1, 2.5).');
         }
 
         setSaving(true);
         try {
-            if (splitInputs) await timeOffApi.saveSplitEntries(form.id, splitInputs);
-            else if (form.id === null) await timeOffApi.createEntry(input);
-            else await timeOffApi.updateEntry(form.id, input);
+            if (toSave.length > 1) await timeOffApi.saveSplitEntries(form.id, toSave);
+            else if (form.id === null) await timeOffApi.createEntry(toSave[0]);
+            else await timeOffApi.updateEntry(form.id, toSave[0]);
             setExpanded(prev => new Set(prev).add(input.member));
             setForm(null);
-            if (input.year !== year) ctx.setYear(input.year);
+            if (toSave[0].year !== year) ctx.setYear(toSave[0].year);
             await ctx.reload();
         } catch (e) {
             setFormError(errorMessage(e));
@@ -202,7 +220,10 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
         if (!form) return null;
         const isEdit = form.id !== null;
         const isSick = form.type === SICK_TYPE;
-        const yearParts = form.datesKnown ? splitByYear(form.startDate, form.endDate) : [];
+        const yearParts = (form.datesKnown && rangeParts(form.startDate, form.endDate)) || [];
+        const reversed = form.datesKnown && plausibleDate(form.startDate) && plausibleDate(form.endDate) && form.startDate > form.endDate;
+        const counted = yearParts.length > 1 ? yearParts.filter((_, i) => Number(form.splitDays[i] || 0) > 0) : yearParts;
+        const skipped = yearParts.length > 1 ? yearParts.filter((_, i) => !(Number(form.splitDays[i] || 0) > 0)) : [];
         return (
             <FormBox title={isEdit ? 'Edit time off' : 'Add time off'} onClose={() => setForm(null)}>
                 {!isSick && (
@@ -252,11 +273,11 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                         <>
                             <label style={labelStyle}>
                                 From
-                                <input type="date" value={form.startDate} onChange={e => e.target.value && updateForm({ startDate: e.target.value })} style={inputStyle} />
+                                <input type="date" value={form.startDate} onChange={e => updateForm({ startDate: e.target.value })} style={inputStyle} />
                             </label>
                             <label style={labelStyle}>
                                 To
-                                <input type="date" value={form.endDate} min={form.startDate} onChange={e => e.target.value && updateForm({ endDate: e.target.value })} style={inputStyle} />
+                                <input type="date" value={form.endDate} min={form.startDate} onChange={e => updateForm({ endDate: e.target.value })} style={inputStyle} />
                             </label>
                         </>
                     ) : (
@@ -273,7 +294,7 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                             Days in {p.year}
                             <input
                                 type="number"
-                                min={0.5}
+                                min={0}
                                 step={0.5}
                                 value={form.splitDays[i] ?? ''}
                                 onChange={e => {
@@ -302,8 +323,19 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                 </div>
                 {yearParts.length > 1 && (
                     <div style={{ fontSize: '0.8rem', color: 'var(--accent)', marginTop: '0.6rem' }}>
-                        Runs into {yearParts[yearParts.length - 1].year}: saved as {yearParts.length} entries, one per year
-                        ({yearParts.map(p => formatEntryDates(p)).join(' and ')}), so each counts against its own year.
+                        {counted.length > 1
+                            ? <>Runs into {yearParts[yearParts.length - 1].year}: saved as {counted.length} entries, one per year
+                                ({counted.map(p => formatEntryDates(p)).join(' and ')}), so each counts against its own year.</>
+                            : counted.length === 1 && <>Saved as one entry, {formatEntryDates(counted[0])}.</>}
+                        {skipped.length > 0 && <>
+                            {' '}{skipped.map(p => formatEntryDates(p)).join(' and ')} {skipped.length === 1 ? 'has' : 'have'} no working
+                            days (public holidays and days off), so nothing is recorded for {skipped.map(p => p.year).join(' or ')}.
+                        </>}
+                    </div>
+                )}
+                {reversed && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--warning)', marginTop: '0.6rem' }}>
+                        <AlertTriangle size={14} /> "To" is before "From".
                     </div>
                 )}
 
