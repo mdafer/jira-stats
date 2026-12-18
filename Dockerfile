@@ -1,5 +1,5 @@
 # Build stage
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 
 WORKDIR /app
 
@@ -10,6 +10,9 @@ ARG VITE_API_URL=/api
 # Set them as environment variables so Vite can see them during 'yarn build'
 ENV VITE_PROJECT_TITLE=$VITE_PROJECT_TITLE
 ENV VITE_API_URL=$VITE_API_URL
+
+# Node 26 images no longer ship yarn: install yarn 1, which the lockfile is written for
+RUN npm install -g yarn@1.22.22
 
 # Install dependencies using yarn
 COPY package.json yarn.lock* ./

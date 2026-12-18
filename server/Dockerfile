@@ -1,6 +1,9 @@
-FROM node:24-alpine
+FROM node:26-alpine
 
 WORKDIR /app
+
+# Node 26 images no longer ship yarn: install yarn 1, which the lockfile is written for
+RUN npm install -g yarn@1.22.22
 
 COPY server/package.json server/yarn.lock* ./server/
 RUN cd server && yarn install --frozen-lockfile

@@ -20,29 +20,21 @@ const IdleTimeView: React.FC<IdleTimeViewProps> = ({ data, onNavigateToSprint, w
         return uniqueSprints.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     }, [data]);
 
-    // Set default sprint
-    React.useEffect(() => {
-        if (!selectedSprint && sprints.length > 0) {
-            // Filter out "Triage", "Backlog" etc for default selection
-            // We want the latest *numbered* sprint (e.g. "Sprint 12")
-            const numberedSprints = sprints.filter(s => /Sprint\s+\d+/i.test(s));
-
-            if (numberedSprints.length > 0) {
-                // Since sprints arrow is sorted numerically 'Sprint 9' < 'Sprint 10', 
-                // the last one is the latest.
-                setSelectedSprint(numberedSprints[numberedSprints.length - 1]);
-            } else {
-                // Fallback if no specific "Sprint X" naming found
-                const validSprints = sprints.filter(s => !['Triage', 'Backlog', 'Kanban'].includes(s));
-                setSelectedSprint(validSprints.length > 0 ? validSprints[validSprints.length - 1] : sprints[sprints.length - 1]);
-            }
-        }
-    }, [sprints, selectedSprint]);
+    // Until a sprint is picked, show the latest *numbered* sprint (e.g. "Sprint 12"); sprints are
+    // sorted numerically, so it is the last one. Without numbered sprints, the last that isn't
+    // Triage, Backlog or Kanban.
+    const defaultSprint = useMemo(() => {
+        const numberedSprints = sprints.filter(s => /Sprint\s+\d+/i.test(s));
+        if (numberedSprints.length > 0) return numberedSprints[numberedSprints.length - 1];
+        const validSprints = sprints.filter(s => !['Triage', 'Backlog', 'Kanban'].includes(s));
+        return validSprints.length > 0 ? validSprints[validSprints.length - 1] : (sprints[sprints.length - 1] ?? '');
+    }, [sprints]);
+    const activeSprint = selectedSprint || defaultSprint;
 
     const idleStats = useMemo(() => {
-        if (!selectedSprint) return [];
+        if (!activeSprint) return [];
 
-        const sprintTasks = data.filter(t => t.Sprint === selectedSprint);
+        const sprintTasks = data.filter(t => t.Sprint === activeSprint);
         if (sprintTasks.length === 0) return [];
 
         // Same sprint range as SprintView: SprintStart/SprintEnd if present, else min/max of stage dates
@@ -128,7 +120,7 @@ const IdleTimeView: React.FC<IdleTimeViewProps> = ({ data, onNavigateToSprint, w
             };
         }).sort((a, b) => b.idleDays - a.idleDays);
 
-    }, [data, selectedSprint, workDays]);
+    }, [data, activeSprint, workDays]);
 
     const { sorted: sortedIdleStats, sort, toggleSort } = useTableSort(idleStats, 'idleDays', 'desc');
 
@@ -144,7 +136,7 @@ const IdleTimeView: React.FC<IdleTimeViewProps> = ({ data, onNavigateToSprint, w
                     <div className="flex items-center gap-4">
                         <span className="text-sm text-gray-400">Select Sprint:</span>
                         <select
-                            value={selectedSprint}
+                            value={activeSprint}
                             onChange={(e) => setSelectedSprint(e.target.value)}
                             className="bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                         >
@@ -203,7 +195,7 @@ const IdleTimeView: React.FC<IdleTimeViewProps> = ({ data, onNavigateToSprint, w
                                     </td>
                                     <td className="py-4 px-4 text-right">
                                         <button
-                                            onClick={() => onNavigateToSprint(selectedSprint, stat.name)}
+                                            onClick={() => onNavigateToSprint(activeSprint, stat.name)}
                                             className="text-sm text-indigo-400 hover:text-indigo-300 flex items-center gap-1 justify-end"
                                         >
                                             View Sprint <ArrowRight size={14} />

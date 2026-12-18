@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useMemo } from 'react';
 import { ArrowLeft, ChevronRight, Info } from 'lucide-react';
 import type { JiraTask, Metrics, SelectedSprintInfo } from '../types/jira';
 import { round1dec, workDayDurationFromIntervals, formatIdleDayRanges } from '../utils/dateUtils';
@@ -39,31 +39,28 @@ const SprintView: React.FC<SprintViewProps> = ({ data, metrics, initialSprint, i
 
     const TIME_SPENT_TOOLTIP = "Time spent is calculated as the sum of work days (from Settings) during which the task was in 'In Progress', 'In Development', 'Code Review', or 'Ready for QA' statuses.";
 
-    useEffect(() => {
-        if (initialSprint) {
-            const sprintStats = metrics.sprintStats.find(s => s.name === initialSprint);
-            if (sprintStats) {
-                setSelectedSprint({
-                    name: sprintStats.name,
-                    tasks: data.filter(t => taskInSprint(t, sprintStats.name))
-                });
-                // Only set the filter if it's actually provided
-                if (initialUser) {
-                    setGanttDevFilter(initialUser);
-                }
-            }
+    // Open the sprint (and developer filter) given in the URL, again whenever they or the data change.
+    // Done while rendering, comparing with the previous values (React's pattern for following props),
+    // rather than in an effect that would render twice.
+    const [synced, setSynced] = useState<{ sprint: string | null | undefined; user: string | null | undefined; stats: unknown; data: unknown } | null>(null);
+    if (!synced || synced.sprint !== initialSprint || synced.user !== initialUser || synced.stats !== metrics.sprintStats || synced.data !== data) {
+        setSynced({ sprint: initialSprint, user: initialUser, stats: metrics.sprintStats, data });
+        const sprintStats = initialSprint ? metrics.sprintStats.find(s => s.name === initialSprint) : undefined;
+        if (sprintStats) {
+            setSelectedSprint({ name: sprintStats.name, tasks: data.filter(t => taskInSprint(t, sprintStats.name)) });
+            // Only set the filter if it's actually provided
+            if (initialUser) setGanttDevFilter(initialUser);
         }
-    }, [initialSprint, initialUser, metrics.sprintStats, data]);
+    }
 
     // Reset the filters when another sprint is opened, keeping a developer filter that came from the URL.
-    // initialUser is read through a ref so that this only runs on a sprint change, as before.
-    const initialUserRef = useRef(initialUser);
-    useEffect(() => { initialUserRef.current = initialUser; }, [initialUser]);
     const selectedSprintName = selectedSprint?.name;
-    useEffect(() => {
-        if (!initialUserRef.current) setGanttDevFilter(null);
+    const [filtersFor, setFiltersFor] = useState(selectedSprintName);
+    if (filtersFor !== selectedSprintName) {
+        setFiltersFor(selectedSprintName);
+        if (!initialUser) setGanttDevFilter(null);
         setShowTimeExceededOnly(false);
-    }, [selectedSprintName]);
+    }
 
     // Pre-compute sprint list rows for sorting
     const sprintRows = useMemo(() => metrics.sprintStats.map(sprint => {

@@ -50,9 +50,21 @@ export const useJiraData = (enabled: boolean = true) => {
         }
     }, []);
 
+    // First load. State is only set in the promise callbacks, and not after unmount.
     useEffect(() => {
-        if (enabled) fetchData();
-    }, [fetchData, enabled]);
+        if (!enabled) return;
+        let active = true;
+        apiClient.getTasks()
+            .then(result => {
+                if (!active) return;
+                setData(result.tasks);
+                setCacheMetadata(result.metadata);
+                if (result.error) setError(result.error);
+            })
+            .catch(e => { if (active) setError(e instanceof Error ? e.message : String(e)); })
+            .finally(() => { if (active) setLoading(false); });
+        return () => { active = false; };
+    }, [enabled]);
 
     const metrics = useMemo((): Metrics | null => {
         if (data.length === 0) return null;

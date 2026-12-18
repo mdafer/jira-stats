@@ -41,23 +41,31 @@ const TimeOffView: React.FC<TimeOffViewProps> = ({ workDays }) => {
     const [error, setError] = useState<string | null>(null);
     const [exporting, setExporting] = useState<string | null>(null);
 
+    const fetchAll = useCallback(
+        () => Promise.all([timeOffApi.load(), canEdit ? timeOffApi.log(year) : Promise.resolve({ log: [] })]),
+        [year, canEdit],
+    );
+    const apply = useCallback(([all, logRes]: Awaited<ReturnType<typeof fetchAll>>) => {
+        setData(all);
+        setLog(logRes.log);
+        setError(null);
+    }, []);
+    const fail = useCallback((e: unknown) => setError(`Could not load time off: ${errorMessage(e)}`), []);
+
     const reload = useCallback(async () => {
         try {
-            const [all, logRes] = await Promise.all([
-                timeOffApi.load(),
-                canEdit ? timeOffApi.log(year) : Promise.resolve({ log: [] }),
-            ]);
-            setData(all);
-            setLog(logRes.log);
-            setError(null);
+            apply(await fetchAll());
         } catch (e) {
-            setError(`Could not load time off: ${errorMessage(e)}`);
+            fail(e);
         }
-    }, [year, canEdit]);
+    }, [fetchAll, apply, fail]);
 
+    // Load on open and when the year changes; ignore a response that arrives after leaving.
     useEffect(() => {
-        reload();
-    }, [reload]);
+        let active = true;
+        fetchAll().then(r => { if (active) apply(r); }, e => { if (active) fail(e); });
+        return () => { active = false; };
+    }, [fetchAll, apply, fail]);
 
     const yearOptions = useMemo(() => {
         const years = new Set([currentYear - 1, currentYear, currentYear + 1, year]);

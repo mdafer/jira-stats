@@ -72,6 +72,8 @@ const OneTimePassword: React.FC<{ username: string; password: string; onClose: (
     );
 };
 
+const fetchUsersAndMembers = () => Promise.all([authApi.listUsers(), timeOffApi.load()]);
+
 const UsersView: React.FC = () => {
     const { user: me } = useAuth();
     const [users, setUsers] = useState<ManagedUser[]>([]);
@@ -84,20 +86,30 @@ const UsersView: React.FC = () => {
     const [oneTime, setOneTime] = useState<{ username: string; password: string } | null>(null);
     const [confirmResetId, setConfirmResetId] = useState<number | null>(null);
 
+    const apply = useCallback(([u, t]: Awaited<ReturnType<typeof fetchUsersAndMembers>>) => {
+        setUsers(u.users);
+        setMembers(t.members);
+        setError(null);
+    }, []);
+
     const load = useCallback(async () => {
         try {
-            const [u, t] = await Promise.all([authApi.listUsers(), timeOffApi.load()]);
-            setUsers(u.users);
-            setMembers(t.members);
-            setError(null);
+            apply(await fetchUsersAndMembers());
         } catch (e) {
             setError(errorMessage(e));
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [apply]);
 
-    useEffect(() => { load(); }, [load]);
+    // First load; ignore a response that arrives after leaving the page.
+    useEffect(() => {
+        let active = true;
+        fetchUsersAndMembers()
+            .then(r => { if (active) apply(r); }, e => { if (active) setError(errorMessage(e)); })
+            .finally(() => { if (active) setLoading(false); });
+        return () => { active = false; };
+    }, [apply]);
 
     const memberName = (id: number | null) => members.find(m => m.id === id)?.name;
 

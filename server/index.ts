@@ -3,7 +3,7 @@ import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: resolve(__dirname, '..', '.env') });
+dotenv.config({ path: resolve(__dirname, '..', '.env'), quiet: true });
 
 import express from 'express';
 import { initDatabase, saveTasks, getTasks, deleteRemovedTasks } from './models/database.js';

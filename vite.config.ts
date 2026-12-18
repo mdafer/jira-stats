@@ -17,15 +17,16 @@ export default defineConfig(({ mode }) => {
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     plugins: [react()],
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         output: {
           // Large libraries in their own files: smaller downloads, and they stay cached across deployments.
-          manualChunks(id: string) {
-            if (!id.includes('node_modules')) return undefined
-            if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react'
-            if (/[\\/]node_modules[\\/]recharts[\\/]/.test(id)) return 'recharts'
-            if (/[\\/]node_modules[\\/]docx[\\/]/.test(id)) return 'docx'
-            return 'vendor'
+          codeSplitting: {
+            groups: [
+              { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 4 },
+              { name: 'recharts', test: /[\\/]node_modules[\\/]recharts[\\/]/, priority: 3 },
+              { name: 'docx', test: /[\\/]node_modules[\\/]docx[\\/]/, priority: 2 },
+              { name: 'vendor', test: /[\\/]node_modules[\\/]/, priority: 1 },
+            ],
           },
         },
       },
