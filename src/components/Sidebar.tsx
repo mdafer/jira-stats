@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
     Users,
-    BarChart3,
     LayoutDashboard,
     Layers,
     CheckCircle2,
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { TabType } from '../constants/theme';
 import { TABS } from '../constants/theme';
+import Logo from './Logo';
 import { ROLE_LABELS } from '../constants/permissions';
 import { useAuth } from '../auth/AuthContext';
 import { ChangePasswordForm } from '../auth/AuthScreens';
@@ -61,7 +61,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, tabs }) => {
         <aside className="sidebar" style={{ justifyContent: 'space-between' }}>
             <div>
                 <h2 style={{ fontSize: '1.5rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <BarChart3 color="#6366f1" /> JiraStats
+                    <Logo /> JiraStats
                 </h2>
                 <nav>
                     {tabs.map(tab => {

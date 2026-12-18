@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { BarChart3, KeyRound, LogIn } from 'lucide-react';
+import { KeyRound, LogIn } from 'lucide-react';
+import Logo from '../components/Logo';
 import { authApi, type AuthUser } from '../services/authService';
 
 const MIN_PASSWORD_LENGTH = 10;
@@ -52,7 +53,7 @@ const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e)
 
 const Brand: React.FC = () => (
     <h2 style={{ fontSize: '1.5rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        <BarChart3 color="#6366f1" /> {import.meta.env.VITE_PROJECT_TITLE || 'JiraStats'}
+        <Logo /> {import.meta.env.VITE_PROJECT_TITLE || 'JiraStats'}
     </h2>
 );
 
