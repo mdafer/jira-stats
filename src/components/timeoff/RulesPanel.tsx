@@ -4,7 +4,8 @@ import { timeOffApi, type LeaveRules, type Policy, type PublicHoliday } from '..
 import { ANNUAL_LEAVE_TYPE, POLICY_LABELS, annualTierLabel, daysAsMonths, sickTierLabel } from '../../utils/leavePolicy';
 import type { TimeOffCtx } from './context';
 import { ErrorText, Pill } from './ui';
-import { buttonStyle, errorMessage, formatShortDate, inputStyle, mutedText, num } from './styles';
+import { buttonStyle, errorMessage, formatShortDate, inputStyle, labelStyle, mutedText, num } from './styles';
+import { formatEntryDates, parseIsoLocal, toIsoDate, workDaysBetween } from '../../utils/timeOffUtils';
 
 const smallInput: React.CSSProperties = { ...inputStyle, width: 80, padding: '0.35rem 0.5rem' };
 
@@ -111,22 +112,105 @@ const RulesEditor: React.FC<{ draft: LeaveRules; onChange: (r: LeaveRules) => vo
 };
 
 const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+const MAX_RANGE_DAYS = 31;
 
-/** Public holidays for the selected year. Used to pre-fill working days on new entries. */
+const nextDay = (iso: string) => {
+    const d = parseIsoLocal(iso);
+    d.setDate(d.getDate() + 1);
+    return toIsoDate(d);
+};
+
+/** Every date from `from` to `to`, inclusive. */
+const datesBetween = (from: string, to: string): string[] => {
+    const out: string[] = [];
+    for (let d = from; d <= to && out.length <= MAX_RANGE_DAYS; d = nextDay(d)) out.push(d);
+    return out;
+};
+
+/** Consecutive dates with the same name shown as one holiday (e.g. a three-day Eid). */
+interface HolidayGroup { from: string; to: string; name: string; dates: string[] }
+
+const groupHolidays = (holidays: PublicHoliday[]): HolidayGroup[] => {
+    const groups: HolidayGroup[] = [];
+    for (const h of [...holidays].sort((a, b) => a.date.localeCompare(b.date))) {
+        const last = groups[groups.length - 1];
+        if (last && last.name === h.name && nextDay(last.to) === h.date) {
+            last.to = h.date;
+            last.dates.push(h.date);
+        } else {
+            groups.push({ from: h.date, to: h.date, name: h.name, dates: [h.date] });
+        }
+    }
+    return groups;
+};
+
+const rangeLabel = (from: string, to: string) =>
+    from === to ? formatShortDate(from) : formatEntryDates({ startDate: from, endDate: to });
+
+/** Public holidays for the selected year. Working days that are holidays don't count towards time off. */
 const HolidaysCard: React.FC<{
     ctx: TimeOffCtx;
     saving: boolean;
     save: (holidays: PublicHoliday[], done: () => void) => void;
 }> = ({ ctx, saving, save }) => {
-    const { data, year, canEdit } = ctx;
+    const { data, year, canEdit, workDays, holidaySet } = ctx;
     const all = data.settings.publicHolidays;
-    const thisYear = useMemo(() => all.filter(h => h.date.startsWith(`${year}-`)), [all, year]);
-    const [adding, setAdding] = useState<PublicHoliday | null>(null);
-    const [confirmDate, setConfirmDate] = useState<string | null>(null);
+    const groups = useMemo(() => groupHolidays(all.filter(h => h.date.startsWith(`${year}-`))), [all, year]);
+    const [adding, setAdding] = useState<{ from: string; to: string; name: string } | null>(null);
+    const [confirmFrom, setConfirmFrom] = useState<string | null>(null);
+
+    const addDates = adding && adding.from ? datesBetween(adding.from, adding.to && adding.to >= adding.from ? adding.to : adding.from) : [];
+    const addError = !adding ? null
+        : adding.to && adding.from && adding.to < adding.from ? 'The end date is before the start date.'
+            : addDates.length > MAX_RANGE_DAYS ? `A holiday can span at most ${MAX_RANGE_DAYS} days.`
+                : null;
+    const replacing = addDates.filter(d => all.some(h => h.date === d)).length;
+    const canAdd = !!adding && !!adding.from && !!adding.name.trim() && !addError && !saving;
 
     const add = () => {
-        if (!adding) return;
-        save([...all.filter(h => h.date !== adding.date), { date: adding.date, name: adding.name.trim() }], () => setAdding(null));
+        if (!adding || !canAdd) return;
+        const dates = new Set(addDates);
+        save([...all.filter(h => !dates.has(h.date)), ...addDates.map(date => ({ date, name: adding.name.trim() }))], () => setAdding(null));
+    };
+
+    const remove = (g: HolidayGroup) => {
+        const dates = new Set(g.dates);
+        save(all.filter(h => !dates.has(h.date)), () => setConfirmFrom(null));
+    };
+
+    // Entries recorded before a holiday was added still count it. List the ones whose range
+    // contains a holiday on a working day and whose day count differs from a fresh count.
+    const [unchecked, setUnchecked] = useState<Set<number>>(new Set());
+    const [updating, setUpdating] = useState(false);
+    const [updateError, setUpdateError] = useState<string | null>(null);
+    const stale = useMemo(() => data.entries
+        .filter(e => e.year === year && e.startDate && e.endDate && !ctx.isClosed(e.year))
+        .filter(e => all.some(h => h.date >= e.startDate! && h.date <= e.endDate! && workDays.includes(parseIsoLocal(h.date).getDay())))
+        .map(e => ({ entry: e, recount: workDaysBetween(e.startDate!, e.endDate!, workDays, holidaySet) }))
+        .filter(x => x.recount !== x.entry.days)
+        .sort((a, b) => a.entry.member.localeCompare(b.entry.member) || a.entry.startDate!.localeCompare(b.entry.startDate!)),
+    [data.entries, year, all, workDays, holidaySet, ctx]);
+    // An entry that falls only on holidays would become 0 days, which isn't allowed: it should be deleted instead.
+    const selected = stale.filter(x => x.recount > 0 && !unchecked.has(x.entry.id));
+
+    const updateEntries = async () => {
+        setUpdating(true);
+        setUpdateError(null);
+        try {
+            for (const { entry: e, recount } of selected) {
+                await timeOffApi.updateEntry(e.id, {
+                    member: e.member, year: e.year, type: e.type, startDate: e.startDate, endDate: e.endDate,
+                    days: recount, note: e.note, medicalReport: e.medicalReport, medicalReportRef: e.medicalReportRef,
+                });
+            }
+            setUnchecked(new Set());
+            await ctx.reload();
+        } catch (e) {
+            setUpdateError(errorMessage(e));
+            await ctx.reload();
+        } finally {
+            setUpdating(false);
+        }
     };
 
     return (
@@ -135,52 +219,121 @@ const HolidaysCard: React.FC<{
                 <CalendarOff size={16} color="#6366f1" />
                 <h4 style={{ margin: 0 }}>Public holidays {year}</h4>
                 {canEdit && !adding && (
-                    <button type="button" onClick={() => setAdding({ date: `${year}-01-01`, name: '' })} style={{ ...buttonStyle('secondary'), marginLeft: 'auto' }}>
+                    <button type="button" onClick={() => setAdding({ from: '', to: '', name: '' })} style={{ ...buttonStyle('secondary'), marginLeft: 'auto' }}>
                         <Plus size={14} /> Add holiday
                     </button>
                 )}
             </div>
             <p style={{ ...mutedText, fontSize: '0.8rem', marginTop: 0 }}>
-                Holidays on a working day are left out when the day count of a new or edited entry is pre-filled. Existing entries are not changed.
-                Religious holidays move each year, so enter each year's dates as announced.
+                Holidays on a working day don't count towards time off: they are left out of an entry's day count when it is saved.
+                Use a date range for holidays that last several days. Religious holidays move each year, so enter each year's dates as announced.
             </p>
             {adding && (
-                <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-                    <input type="date" value={adding.date} min={`${year}-01-01`} max={`${year}-12-31`} onChange={e => setAdding({ ...adding, date: e.target.value })} style={{ ...inputStyle, width: 160 }} />
-                    <input value={adding.name} placeholder="e.g. Independence Day" onChange={e => setAdding({ ...adding, name: e.target.value })} style={{ ...inputStyle, flex: 1, minWidth: 200 }} autoFocus />
-                    <button type="button" disabled={saving || !adding.date || !adding.name.trim()} onClick={add} style={buttonStyle('primary', saving || !adding.date || !adding.name.trim())}>
-                        {all.some(h => h.date === adding.date) ? 'Replace' : 'Add'}
-                    </button>
-                    <button type="button" onClick={() => setAdding(null)} style={buttonStyle('ghost')}>Cancel</button>
+                <div style={{ marginBottom: '0.75rem' }}>
+                    <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                        <label style={labelStyle}>
+                            From
+                            <input type="date" value={adding.from} min={`${year}-01-01`} max={`${year}-12-31`} onChange={e => setAdding({ ...adding, from: e.target.value })} style={{ ...inputStyle, width: 160 }} autoFocus />
+                        </label>
+                        <label style={labelStyle}>
+                            <span>To <span style={{ fontWeight: 400 }}>(optional)</span></span>
+                            <input type="date" value={adding.to} min={adding.from || `${year}-01-01`} onChange={e => setAdding({ ...adding, to: e.target.value })} style={{ ...inputStyle, width: 160 }} />
+                        </label>
+                        <label style={{ ...labelStyle, flex: 1, minWidth: 200 }}>
+                            Name
+                            <input value={adding.name} placeholder="e.g. Eid al-Fitr" onChange={e => setAdding({ ...adding, name: e.target.value })} style={inputStyle} />
+                        </label>
+                        <button type="button" disabled={!canAdd} onClick={add} style={buttonStyle('primary', !canAdd)}>
+                            {replacing > 0 ? 'Replace' : 'Add'}
+                        </button>
+                        <button type="button" onClick={() => setAdding(null)} style={buttonStyle('ghost')}>Cancel</button>
+                    </div>
+                    {addDates.length > 0 && !addError && (
+                        <div style={{ ...mutedText, fontSize: '0.78rem', marginTop: '0.4rem' }}>
+                            {addDates.length} day{addDates.length === 1 ? '' : 's'}, {workDaysBetween(addDates[0], addDates[addDates.length - 1], workDays)} of them working days.
+                            {replacing > 0 && <> Replaces {replacing} existing holiday date{replacing === 1 ? '' : 's'}.</>}
+                        </div>
+                    )}
+                    <ErrorText>{addError}</ErrorText>
                 </div>
             )}
-            {thisYear.length === 0 ? (
+            {groups.length === 0 ? (
                 <div style={{ ...mutedText, fontSize: '0.85rem' }}>No public holidays entered for {year}.</div>
             ) : (
                 <table>
-                    <thead><tr><th>Date</th><th>Day</th><th>Holiday</th>{canEdit && <th></th>}</tr></thead>
+                    <thead><tr><th>Dates</th><th>Days</th><th>Holiday</th>{canEdit && <th></th>}</tr></thead>
                     <tbody>
-                        {thisYear.map(h => (
-                            <tr key={h.date}>
-                                <td style={{ whiteSpace: 'nowrap' }}>{formatShortDate(h.date)}</td>
-                                <td>{WEEKDAY.format(new Date(`${h.date}T00:00:00`))}</td>
-                                <td>{h.name}</td>
-                                {canEdit && (
-                                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                                        {confirmDate === h.date ? (
-                                            <>
-                                                <button type="button" disabled={saving} onClick={() => save(all.filter(x => x.date !== h.date), () => setConfirmDate(null))} style={buttonStyle('danger', saving)}>Remove</button>
-                                                <button type="button" onClick={() => setConfirmDate(null)} style={buttonStyle('ghost')}>Cancel</button>
-                                            </>
-                                        ) : (
-                                            <button type="button" onClick={() => setConfirmDate(h.date)} style={buttonStyle('ghost')} title="Remove holiday"><Trash2 size={14} /></button>
-                                        )}
+                        {groups.map(g => {
+                            const work = workDaysBetween(g.from, g.to, workDays);
+                            return (
+                                <tr key={g.from}>
+                                    <td style={{ whiteSpace: 'nowrap' }}>{rangeLabel(g.from, g.to)}</td>
+                                    <td style={{ whiteSpace: 'nowrap' }}>
+                                        {g.dates.length === 1
+                                            ? WEEKDAY.format(parseIsoLocal(g.from))
+                                            : `${WEEKDAY.format(parseIsoLocal(g.from))} – ${WEEKDAY.format(parseIsoLocal(g.to))}`}
+                                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                            {' · '}{work === 0 ? 'not a working day' : `${work} working day${work === 1 ? '' : 's'}`}
+                                        </span>
                                     </td>
-                                )}
-                            </tr>
-                        ))}
+                                    <td>{g.name}</td>
+                                    {canEdit && (
+                                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                            {confirmFrom === g.from ? (
+                                                <>
+                                                    <button type="button" disabled={saving} onClick={() => remove(g)} style={buttonStyle('danger', saving)}>Remove</button>
+                                                    <button type="button" onClick={() => setConfirmFrom(null)} style={buttonStyle('ghost')}>Cancel</button>
+                                                </>
+                                            ) : (
+                                                <button type="button" onClick={() => setConfirmFrom(g.from)} style={buttonStyle('ghost')} title="Remove holiday"><Trash2 size={14} /></button>
+                                            )}
+                                        </td>
+                                    )}
+                                </tr>
+                            );
+                        })}
                     </tbody>
                 </table>
+            )}
+
+            {canEdit && stale.length > 0 && (
+                <div style={{ marginTop: '1rem', padding: '0.75rem 1rem', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '8px', background: 'rgba(245,158,11,0.06)' }}>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--warning)', marginBottom: '0.5rem' }}>
+                        {stale.length === 1 ? `1 entry in ${year} covers a holiday but its` : `${stale.length} entries in ${year} cover a holiday but their`} day
+                        count doesn't match. Untick any you adjusted by hand on purpose (e.g. half days), then update the rest.
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', fontSize: '0.85rem' }}>
+                        {stale.map(({ entry, recount }) => (
+                            <label key={entry.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                                <input
+                                    type="checkbox"
+                                    disabled={recount === 0}
+                                    checked={recount > 0 && !unchecked.has(entry.id)}
+                                    onChange={() => setUnchecked(prev => {
+                                        const next = new Set(prev);
+                                        if (next.has(entry.id)) next.delete(entry.id);
+                                        else next.add(entry.id);
+                                        return next;
+                                    })}
+                                />
+                                <strong>{entry.member}</strong>
+                                <span style={{ color: 'var(--text-muted)' }}>{entry.type} · {formatEntryDates(entry)}</span>
+                                {recount === 0
+                                    ? <span style={{ color: 'var(--text-muted)' }}>falls only on holidays — delete it under Time Off</span>
+                                    : <span>{num(entry.days)} → <strong>{num(recount)}</strong> day{recount === 1 ? '' : 's'}</span>}
+                            </label>
+                        ))}
+                    </div>
+                    {stale.some(x => x.recount > 0) && <button
+                        type="button"
+                        onClick={updateEntries}
+                        disabled={updating || selected.length === 0}
+                        style={{ ...buttonStyle('primary', updating || selected.length === 0), marginTop: '0.75rem' }}
+                    >
+                        {updating ? 'Updating…' : `Update ${selected.length} entr${selected.length === 1 ? 'y' : 'ies'}`}
+                    </button>}
+                    <ErrorText>{updateError}</ErrorText>
+                </div>
             )}
         </div>
     );
