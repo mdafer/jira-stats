@@ -4,7 +4,7 @@ import { timeOffApi, type Policy, type TeamMember } from '../../services/timeOff
 import { POLICY_LABELS, firstTrackedYear, formatService } from '../../utils/leavePolicy';
 import { formatDays, parseIsoLocal } from '../../utils/timeOffUtils';
 import type { TimeOffCtx } from './context';
-import { ConfirmDelete, EmptyState, ErrorText, FormBox, Pill } from './ui';
+import { ConfirmDelete, EmptyState, ErrorText, FormBox, HelpTip, Pill } from './ui';
 import { buttonStyle, errorMessage, formatShortDate, inputStyle, labelStyle, mutedText } from './styles';
 
 interface MemberForm {
@@ -137,7 +137,7 @@ const MembersPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                             <input type="date" value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value })} style={inputStyle} />
                         </label>
                         <label style={labelStyle}>
-                            Leaving date <span style={{ fontWeight: 400 }}>(optional)</span>
+                            <span>Leaving date <span style={{ fontWeight: 400 }}>(optional)</span></span>
                             <input type="date" value={form.endDate} min={form.startDate || undefined} onChange={e => setForm({ ...form, endDate: e.target.value })} style={inputStyle} />
                         </label>
                         <label style={labelStyle}>
@@ -251,9 +251,21 @@ const MembersPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                                 <th>Name</th>
                                 <th>Start date</th>
                                 <th>Leaving date</th>
-                                <th>Service today</th>
-                                <th>Tracked from</th>
-                                <th>Policy</th>
+                                <th>
+                                    Service today
+                                    <HelpTip>Completed service from the start date to today, or to the leaving date if they have left.</HelpTip>
+                                </th>
+                                <th>
+                                    Tracked from
+                                    <HelpTip>
+                                        First year whose balance is calculated here: the start year, or a later year set when they joined before
+                                        this system. The opening balance is the annual leave they carried into that year.
+                                    </HelpTip>
+                                </th>
+                                <th>
+                                    Policy
+                                    <HelpTip>The rule set used for their annual-leave and sick-leave entitlement. Both are described under Rules.</HelpTip>
+                                </th>
                                 <th></th>
                             </tr>
                         </thead>

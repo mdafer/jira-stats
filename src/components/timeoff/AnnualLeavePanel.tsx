@@ -3,7 +3,7 @@ import { Pencil, AlertTriangle, Lock, Unlock } from 'lucide-react';
 import { timeOffApi } from '../../services/timeOffService';
 import { ANNUAL_LEAVE_TYPE, POLICY_LABELS, formatService, noBalanceReason, type YearBalance } from '../../utils/leavePolicy';
 import { closureRowsFor, computeBalanceRows, type MemberBalanceRow, type TimeOffCtx } from './context';
-import { EmptyState, ErrorText, Pill } from './ui';
+import { EmptyState, ErrorText, HelpTip, Pill } from './ui';
 import { buttonStyle, errorMessage, formatShortDate, inputStyle, labelStyle, mutedText, num } from './styles';
 
 const segmentTitle = (b: YearBalance) =>
@@ -11,6 +11,7 @@ const segmentTitle = (b: YearBalance) =>
 
 const AnnualLeavePanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
     const { data, year, canEdit } = ctx;
+    const cap = data.settings.carryoverCap;
     const closure = data.closures.find(c => c.year === year) || null;
     const latestClosed = data.closures.reduce<number | null>((m, c) => (m === null || c.year > m ? c.year : m), null);
     const canClose = canEdit && !closure && year < new Date().getFullYear() && (latestClosed === null || year === latestClosed + 1);
@@ -148,13 +149,47 @@ const AnnualLeavePanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                         <tr>
                             <th>Member</th>
                             <th>Policy</th>
-                            <th>Service (31 Dec)</th>
-                            <th>Entitlement</th>
-                            <th>Carried in</th>
-                            <th>Taken</th>
-                            <th>Booked (TBD)</th>
-                            <th>Remaining</th>
-                            <th>Carries to {year + 1}</th>
+                            <th>
+                                Service (31 Dec)
+                                <HelpTip>Completed service at the end of {year}, from the start date. It decides which annual-leave tier applies.</HelpTip>
+                            </th>
+                            <th>
+                                Entitlement
+                                <HelpTip>
+                                    Days earned for the <strong>whole of {year}</strong> under the member's rule set. Prorated day by day when they
+                                    join or leave during the year, or reach a higher tier on their work anniversary — hover a figure to see the periods.
+                                    Rounded to the nearest half day.
+                                </HelpTip>
+                            </th>
+                            <th>
+                                Carried in
+                                <HelpTip>
+                                    Days brought from {year - 1}: unused days up to the cap of {num(cap)}, a deficit in full, or the exception set
+                                    for that year. In the first tracked year it is the opening balance entered under Members.
+                                </HelpTip>
+                            </th>
+                            <th>
+                                Taken
+                                <HelpTip>{ANNUAL_LEAVE_TYPE} entries with dates in {year}. Other types (sick, personal, …) are not deducted.</HelpTip>
+                            </th>
+                            <th>
+                                Booked (TBD)
+                                <HelpTip>{ANNUAL_LEAVE_TYPE} recorded without dates yet. Already deducted, so the balance is never overstated.</HelpTip>
+                            </th>
+                            <th>
+                                Remaining
+                                <HelpTip>
+                                    Entitlement + Carried in − Taken − Booked. It uses the <strong>full year's</strong> entitlement, not only what has
+                                    been earned up to today. For someone leaving in {year}, it is what is owed (or owed back) on their last day.
+                                </HelpTip>
+                            </th>
+                            <th>
+                                Carries to {year + 1}
+                                <HelpTip>
+                                    What moves into {year + 1}: Remaining up to the cap of {num(cap)} day{cap === 1 ? '' : 's'}, or the full deficit if
+                                    negative. A carry-over exception (pencil) replaces this for one person.
+                                </HelpTip>
+                            </th>
                         </tr>
                     </thead>
                     <tbody>

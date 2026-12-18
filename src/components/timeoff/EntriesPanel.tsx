@@ -4,7 +4,7 @@ import { timeOffApi, type TimeOffEntry, type TimeOffInput } from '../../services
 import { formatDays, formatEntryDates, isDated, summarizeByMember, toIsoDate, typesInUse, workDaysBetween } from '../../utils/timeOffUtils';
 import { ANNUAL_LEAVE_TYPE, SICK_TYPE } from '../../utils/leavePolicy';
 import { employedIn, type TimeOffCtx } from './context';
-import { ConfirmDelete, EmptyState, ErrorText, FormBox, Pill, TypeBadge } from './ui';
+import { ConfirmDelete, EmptyState, ErrorText, FormBox, HelpTip, Pill, TypeBadge } from './ui';
 import { buttonStyle, errorMessage, inputStyle, labelStyle } from './styles';
 
 interface FormState {
@@ -388,9 +388,21 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                             <tr>
                                 <th>Member</th>
                                 {usedTypes.map(t => <th key={t}>{t}</th>)}
-                                <th>Scheduled</th>
-                                <th>Dates TBD</th>
-                                <th>Total</th>
+                                <th>
+                                    Scheduled
+                                    <HelpTip>Days off in {year} with dates, all types together.</HelpTip>
+                                </th>
+                                <th>
+                                    Dates TBD
+                                    <HelpTip>Days off recorded for {year} whose dates are not known yet.</HelpTip>
+                                </th>
+                                <th>
+                                    Total
+                                    <HelpTip>
+                                        Scheduled + Dates TBD. Each entry's days are the working days in its range minus public holidays, as
+                                        pre-filled when it was saved (or as adjusted by hand).
+                                    </HelpTip>
+                                </th>
                                 <th></th>
                             </tr>
                         </thead>

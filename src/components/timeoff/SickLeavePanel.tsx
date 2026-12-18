@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, FileCheck2, FileX2, AlertTriangle } from 'lu
 import { POLICY_LABELS, SICK_TYPE, sickTierLabel } from '../../utils/leavePolicy';
 import { formatEntryDates } from '../../utils/timeOffUtils';
 import { computeSickRows, type TimeOffCtx } from './context';
-import { EmptyState, Pill } from './ui';
+import { EmptyState, HelpTip, Pill } from './ui';
 import { mutedText, num } from './styles';
 
 const SickLeavePanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
@@ -72,12 +72,33 @@ const SickLeavePanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                     <thead>
                         <tr>
                             <th>Member</th>
-                            <th>Policy · tier now</th>
-                            <th>Sick days</th>
-                            <th>Full pay (used / allowed)</th>
-                            <th>Half pay (used / allowed)</th>
-                            <th>Unpaid</th>
-                            <th>Medical reports</th>
+                            <th>
+                                Policy · tier now
+                                <HelpTip>The rule set and the sick-leave tier that applies today (or on 31 Dec for a past year), from completed months of service.</HelpTip>
+                            </th>
+                            <th>
+                                Sick days
+                                <HelpTip>All dated {SICK_TYPE} entries in {year}. Entries without dates are not counted here.</HelpTip>
+                            </th>
+                            <th>
+                                Full pay (used / allowed)
+                                <HelpTip>
+                                    Sick days paid in full this year, against the yearly full-pay allowance of the current tier. Entries are applied
+                                    in date order, each using the tier on its start date; the allowance is shared by all entries of the year.
+                                </HelpTip>
+                            </th>
+                            <th>
+                                Half pay (used / allowed)
+                                <HelpTip>Days paid at 50% once the full-pay allowance is used up, against the current tier's half-pay allowance.</HelpTip>
+                            </th>
+                            <th>
+                                Unpaid
+                                <HelpTip>Sick days beyond both allowances for the year.</HelpTip>
+                            </th>
+                            <th>
+                                Medical reports
+                                <HelpTip>Whether a medical report has been marked as received for each sick-leave entry.</HelpTip>
+                            </th>
                         </tr>
                     </thead>
                     <tbody>
