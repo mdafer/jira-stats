@@ -1,4 +1,5 @@
 import type { JiraTask } from '../types/jira';
+import { api } from './http';
 
 export interface CacheMetadata {
     lastFetch: number;
@@ -13,33 +14,14 @@ export interface TasksResponse {
     error?: string;
 }
 
-const API_URL = import.meta.env.VITE_API_URL || '/api';
-
-const handleResponse = async (res: Response) => {
-    if (!res.ok) {
-        const body = await res.text();
-        throw new Error(body || `HTTP ${res.status}`);
-    }
-    return res.json();
-};
-
 export const apiClient = {
-    getTasks: (): Promise<TasksResponse> =>
-        fetch(`${API_URL}/tasks`).then(handleResponse),
+    getTasks: (): Promise<TasksResponse> => api('GET', '/tasks'),
 
-    refreshTasks: (): Promise<TasksResponse> =>
-        fetch(`${API_URL}/tasks/refresh`, { method: 'POST' }).then(handleResponse),
+    refreshTasks: (): Promise<TasksResponse> => api('POST', '/tasks/refresh'),
 
-    refreshTasksByIds: (ids: string[]): Promise<TasksResponse> =>
-        fetch(`${API_URL}/tasks/refresh-by-ids`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids }),
-        }).then(handleResponse),
+    refreshTasksByIds: (ids: string[]): Promise<TasksResponse> => api('POST', '/tasks/refresh-by-ids', { ids }),
 
-    clearCache: (): Promise<{ success: boolean }> =>
-        fetch(`${API_URL}/cache`, { method: 'DELETE' }).then(handleResponse),
+    clearCache: (): Promise<{ success: boolean }> => api('DELETE', '/cache'),
 
-    getCacheStatus: (): Promise<{ metadata: CacheMetadata | null }> =>
-        fetch(`${API_URL}/cache/status`).then(handleResponse),
+    getCacheStatus: (): Promise<{ metadata: CacheMetadata | null }> => api('GET', '/cache/status'),
 };

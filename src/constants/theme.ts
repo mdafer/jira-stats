@@ -8,6 +8,8 @@ export const TABS = {
     IDLE_TIME: 'idle_time',
     TIMELINE: 'timeline',
     REPORTS: 'reports',
+    TIME_OFF: 'time_off',
+    USERS: 'users',
     SETTINGS: 'settings'
 } as const;
 

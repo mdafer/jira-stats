@@ -3,9 +3,10 @@ import type { JiraTask, Metrics } from '../types/jira';
 import { apiClient, type CacheMetadata } from '../services/jiraService';
 import { round1dec } from '../utils/dateUtils';
 
-export const useJiraData = () => {
+/** Jira tasks + metrics. With enabled=false (roles without Jira access) nothing is fetched. */
+export const useJiraData = (enabled: boolean = true) => {
     const [data, setData] = useState<JiraTask[]>([]);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(enabled);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [cacheMetadata, setCacheMetadata] = useState<CacheMetadata | null>(null);
@@ -19,8 +20,8 @@ export const useJiraData = () => {
             setData(result.tasks);
             setCacheMetadata(result.metadata);
             if (result.error) setError(result.error);
-        } catch (e: any) {
-            setError(e.message);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
         } finally {
             setRefreshing(false);
         }
@@ -41,8 +42,8 @@ export const useJiraData = () => {
             if (result.error) {
                 setError(result.error);
             }
-        } catch (e: any) {
-            setError(e.message);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -50,8 +51,8 @@ export const useJiraData = () => {
     }, []);
 
     useEffect(() => {
-        fetchData();
-    }, [fetchData]);
+        if (enabled) fetchData();
+    }, [fetchData, enabled]);
 
     const metrics = useMemo((): Metrics | null => {
         if (data.length === 0) return null;
