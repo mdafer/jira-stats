@@ -9,6 +9,7 @@ interface SettingsViewProps {
     onClearCache: () => void;
     workDays: number[];
     onUpdateWorkDays: (days: number[]) => void;
+    workDaysError?: string | null;
 }
 
 const SettingsView: React.FC<SettingsViewProps> = ({
@@ -17,7 +18,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     onRefresh,
     onClearCache,
     workDays,
-    onUpdateWorkDays
+    onUpdateWorkDays,
+    workDaysError
 }) => {
 
     return (
@@ -45,7 +47,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                             <div>
                                 <h3 className="feature-title">Work Schedule</h3>
                                 <p className="feature-description">
-                                    Configure working days availability calculations.
+                                    Working days used for Jira availability calculations and to pre-fill time-off day counts.
+                                    Applies to everyone; changes are recorded in the Time Off change log.
                                 </p>
                             </div>
                         </div>
@@ -57,6 +60,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                                         key={day}
                                         onClick={() => {
                                             if (isSelected) {
+                                                if (workDays.length === 1) return; // at least one working day
                                                 onUpdateWorkDays(workDays.filter(d => d !== index).sort());
                                             } else {
                                                 onUpdateWorkDays([...workDays, index].sort());
@@ -74,6 +78,11 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                                 );
                             })}
                         </div>
+                        {workDaysError && (
+                            <p style={{ color: 'var(--danger)', fontSize: '0.85rem', marginTop: '0.75rem' }}>
+                                Couldn't save the work schedule: {workDaysError}
+                            </p>
+                        )}
                     </div>
 
                     <div className="feature-box">

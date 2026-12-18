@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
     Users,
     BarChart3,
@@ -8,52 +8,100 @@ import {
     Settings,
     Clock,
     GanttChartSquare,
-    FileText
+    FileText,
+    Plane,
+    ShieldCheck,
+    LogOut,
+    KeyRound,
+    type LucideIcon,
 } from 'lucide-react';
 import type { TabType } from '../constants/theme';
 import { TABS } from '../constants/theme';
+import { ROLE_LABELS } from '../constants/permissions';
+import { useAuth } from '../auth/AuthContext';
+import { ChangePasswordForm } from '../auth/AuthScreens';
 
 interface SidebarProps {
     activeTab: TabType;
     setActiveTab: (tab: TabType) => void;
-    refreshing: boolean;
-    onRefresh: () => void;
+    /** Tabs the signed-in user's role may open, in display order. */
+    tabs: TabType[];
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
+const TAB_META: Record<TabType, { label: string; icon: LucideIcon }> = {
+    [TABS.OVERVIEW]: { label: 'Overview', icon: LayoutDashboard },
+    [TABS.SPRINTS]: { label: 'Sprints', icon: Layers },
+    [TABS.DEVS]: { label: 'Developers', icon: Users },
+    [TABS.TASKS]: { label: 'Task Explorer', icon: CheckCircle2 },
+    [TABS.IDLE_TIME]: { label: 'Idle Time', icon: Clock },
+    [TABS.TIMELINE]: { label: 'Epic Timeline', icon: GanttChartSquare },
+    [TABS.REPORTS]: { label: 'Reports', icon: FileText },
+    [TABS.TIME_OFF]: { label: 'Time Off', icon: Plane },
+    [TABS.USERS]: { label: 'Users', icon: ShieldCheck },
+    [TABS.SETTINGS]: { label: 'Settings', icon: Settings },
+};
+
+const footerButton: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.5rem',
+    background: 'none',
+    border: 'none',
+    color: 'var(--text-muted)',
+    cursor: 'pointer',
+    fontSize: '0.8rem',
+    padding: '0.35rem 0',
+};
+
+const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, tabs }) => {
+    const { user, logout, setUser } = useAuth();
+    const [changingPassword, setChangingPassword] = useState(false);
+
     return (
-        <aside className="sidebar">
+        <aside className="sidebar" style={{ justifyContent: 'space-between' }}>
             <div>
                 <h2 style={{ fontSize: '1.5rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <BarChart3 color="#6366f1" /> JiraStats
                 </h2>
                 <nav>
-                    <div className={`nav-item ${activeTab === TABS.OVERVIEW ? 'active' : ''}`} onClick={() => setActiveTab(TABS.OVERVIEW)}>
-                        <LayoutDashboard size={18} /> Overview
-                    </div>
-                    <div className={`nav-item ${activeTab === TABS.SPRINTS ? 'active' : ''}`} onClick={() => setActiveTab(TABS.SPRINTS)}>
-                        <Layers size={18} /> Sprints
-                    </div>
-                    <div className={`nav-item ${activeTab === TABS.DEVS ? 'active' : ''}`} onClick={() => setActiveTab(TABS.DEVS)}>
-                        <Users size={18} /> Developers
-                    </div>
-                    <div className={`nav-item ${activeTab === TABS.TASKS ? 'active' : ''}`} onClick={() => setActiveTab(TABS.TASKS)}>
-                        <CheckCircle2 size={18} /> Task Explorer
-                    </div>
-                    <div className={`nav-item ${activeTab === TABS.IDLE_TIME ? 'active' : ''}`} onClick={() => setActiveTab(TABS.IDLE_TIME)}>
-                        <Clock size={18} /> Idle Time
-                    </div>
-                    <div className={`nav-item ${activeTab === TABS.TIMELINE ? 'active' : ''}`} onClick={() => setActiveTab(TABS.TIMELINE)}>
-                        <GanttChartSquare size={18} /> Epic Timeline
-                    </div>
-                    <div className={`nav-item ${activeTab === TABS.REPORTS ? 'active' : ''}`} onClick={() => setActiveTab(TABS.REPORTS)}>
-                        <FileText size={18} /> Reports
-                    </div>
-                    <div className={`nav-item ${activeTab === TABS.SETTINGS ? 'active' : ''}`} onClick={() => setActiveTab(TABS.SETTINGS)}>
-                        <Settings size={18} /> Settings
-                    </div>
+                    {tabs.map(tab => {
+                        const { label, icon: Icon } = TAB_META[tab];
+                        return (
+                            <div key={tab} className={`nav-item ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>
+                                <Icon size={18} /> {label}
+                            </div>
+                        );
+                    })}
                 </nav>
             </div>
+
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: '1rem' }}>
+                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{user.displayName}</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+                    {user.username} · {ROLE_LABELS[user.role]}
+                </div>
+                <button type="button" style={footerButton} onClick={() => setChangingPassword(true)}>
+                    <KeyRound size={14} /> Change password
+                </button>
+                <button type="button" style={footerButton} onClick={logout}>
+                    <LogOut size={14} /> Sign out
+                </button>
+            </div>
+
+            {changingPassword && (
+                <div
+                    style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }}
+                    onClick={() => setChangingPassword(false)}
+                >
+                    <div className="glass-morphism" style={{ width: '100%', maxWidth: 400, padding: '1.75rem' }} onClick={e => e.stopPropagation()}>
+                        <ChangePasswordForm
+                            forced={false}
+                            onDone={u => { setUser(u); setChangingPassword(false); }}
+                            onCancel={() => setChangingPassword(false)}
+                        />
+                    </div>
+                </div>
+            )}
         </aside>
     );
 };

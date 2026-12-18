@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useJiraData } from './hooks/useJiraData';
 import type { TabType } from './constants/theme';
 import { TABS } from './constants/theme';
+import { TABS_BY_ROLE, canSeeJira } from './constants/permissions';
 import Sidebar from './components/Sidebar';
 import Overview from './components/Overview';
 import DeveloperTable from './components/DeveloperTable';
@@ -14,25 +15,34 @@ import SettingsView from './components/SettingsView';
 import IdleTimeView from './components/IdleTimeView';
 import EpicTimeline from './components/EpicTimeline';
 import ReportsView from './components/ReportsView';
+import TimeOffView from './components/TimeOffView';
+import UsersView from './components/UsersView';
 
 import { useSettings } from './hooks/useSettings';
+import AuthGate from './auth/AuthGate';
+import { useAuth } from './auth/AuthContext';
 
-const App: React.FC = () => {
-  const { data, loading, refreshing, error, metrics, refresh, refreshByIds, cacheMetadata, clearCache } = useJiraData();
-  const { settings, updateWorkDays } = useSettings();
-  
+const Dashboard: React.FC = () => {
+  const { user } = useAuth();
+  const allowedTabs = TABS_BY_ROLE[user.role];
+  const jiraAllowed = canSeeJira(user.role);
+  const { data, loading, refreshing, error, metrics, refresh, refreshByIds, cacheMetadata, clearCache } = useJiraData(jiraAllowed);
+  const { settings, updateWorkDays, error: settingsError } = useSettings(user.role === 'admin');
+
+  /** A tab from the URL is only honoured if this role may open it. */
+  const allowedOr = useCallback(
+    (tab: string | null | undefined): TabType => (allowedTabs.includes(tab as TabType) ? (tab as TabType) : allowedTabs[0]),
+    [allowedTabs],
+  );
+
   // Initialize state from URL
-  const [activeTab, setActiveTabState] = useState<TabType>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const tab = params.get('tab') as TabType;
-    return Object.values(TABS).includes(tab) ? tab : TABS.OVERVIEW;
-  });
-  
+  const [activeTab, setActiveTabState] = useState<TabType>(() => allowedOr(new URLSearchParams(window.location.search).get('tab')));
+
   const [sprintToView, setSprintToView] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('sprint');
   });
-  
+
   const [userToFilter, setUserToFilter] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('user');
@@ -44,7 +54,7 @@ const App: React.FC = () => {
     params.set('tab', tab);
     if (sprint) params.set('sprint', sprint);
     if (user) params.set('user', user);
-    
+
     const newUrl = `${window.location.pathname}?${params.toString()}`;
     if (window.location.search !== `?${params.toString()}`) {
       window.history.pushState({ tab, sprint, user }, '', newUrl);
@@ -56,14 +66,13 @@ const App: React.FC = () => {
     const handlePopState = (event: PopStateEvent) => {
       const state = event.state;
       if (state) {
-        setActiveTabState(state.tab || TABS.OVERVIEW);
+        setActiveTabState(allowedOr(state.tab));
         setSprintToView(state.sprint || null);
         setUserToFilter(state.user || null);
       } else {
         // Fallback to URL params if no state
         const params = new URLSearchParams(window.location.search);
-        const tab = params.get('tab') as TabType;
-        setActiveTabState(Object.values(TABS).includes(tab) ? tab : TABS.OVERVIEW);
+        setActiveTabState(allowedOr(params.get('tab')));
         setSprintToView(params.get('sprint'));
         setUserToFilter(params.get('user'));
       }
@@ -71,11 +80,11 @@ const App: React.FC = () => {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [allowedOr]);
 
   const setActiveTab = (tab: TabType) => {
     setActiveTabState(tab);
-    // When switching tabs normally, we might want to clear sprint/user filters 
+    // When switching tabs normally, we might want to clear sprint/user filters
     // unless we're going to the sprints tab which might already have them set
     if (tab !== TABS.SPRINTS) {
       setSprintToView(null);
@@ -108,8 +117,7 @@ const App: React.FC = () => {
       <Sidebar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        refreshing={refreshing}
-        onRefresh={refresh}
+        tabs={allowedTabs}
       />
 
       <main className="main-content">
@@ -117,18 +125,24 @@ const App: React.FC = () => {
           <div className="header-content">
             <div>
               <h1 className="page-title">{import.meta.env.VITE_PROJECT_TITLE || 'Jira Stats'}</h1>
-              <p className="project-subtitle">Project: AM (Modernization)</p>
+              {jiraAllowed && <p className="project-subtitle">Project: AM (Modernization)</p>}
             </div>
-            <div className="connection-badge card glass-morphism">
-              <div className="status-dot"></div>
-              <span>Connected to Atlassian</span>
-            </div>
+            {jiraAllowed && (
+              <div className="connection-badge card glass-morphism">
+                <div className="status-dot"></div>
+                <span>Connected to Atlassian</span>
+              </div>
+            )}
           </div>
         </header>
 
-        {error && <ErrorMessage message={error} />}
+        {error && jiraAllowed && activeTab !== TABS.TIME_OFF && activeTab !== TABS.USERS && <ErrorMessage message={error} />}
 
-        {activeTab === TABS.SETTINGS ? (
+        {activeTab === TABS.TIME_OFF ? (
+          <TimeOffView data={data} workDays={settings.workDays} />
+        ) : activeTab === TABS.USERS ? (
+          <UsersView />
+        ) : activeTab === TABS.SETTINGS ? (
           <SettingsView
             cacheMetadata={cacheMetadata}
             refreshing={refreshing}
@@ -136,6 +150,7 @@ const App: React.FC = () => {
             onClearCache={clearCache}
             workDays={settings.workDays}
             onUpdateWorkDays={updateWorkDays}
+            workDaysError={settingsError}
           />
         ) : (
           metrics && (
@@ -164,5 +179,11 @@ const App: React.FC = () => {
     </div>
   );
 };
+
+const App: React.FC = () => (
+  <AuthGate>
+    <Dashboard />
+  </AuthGate>
+);
 
 export default App;

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { X, ExternalLink, Info } from 'lucide-react';
 import type { JiraTask } from '../types/jira';
 import { COLORS } from '../constants/theme';
-import { useLocalStorage } from '../hooks/useLocalStorage';
+import { usePreference } from '../hooks/usePreference';
 
 interface EpicTimelineProps {
     data: JiraTask[];
@@ -43,9 +43,11 @@ const isMultiSprintTask = (task: JiraTask): boolean => {
 };
 
 const EpicTimeline: React.FC<EpicTimelineProps> = ({ data, onNavigateToSprint }) => {
-    const [hiddenEpicsArr, setHiddenEpicsArr] = useLocalStorage<string[]>('epic_timeline_hidden_epics', []);
+    const [hiddenEpicsArr, setHiddenEpicsArr] = usePreference<string[]>('epicTimelineHiddenEpics', [], 'epic_timeline_hidden_epics');
     const hiddenEpics = new Set(hiddenEpicsArr);
     const [activeCell, setActiveCell] = useState<ActiveCell | null>(null);
+    // Fallback timeline position when there are no sprints yet; fixed for this visit.
+    const [openedAt] = useState(() => Date.now());
 
     const { sprints, epics, minTime, maxTime, totalSpan, epicColors, jiraBaseUrl } = useMemo(() => {
         const sprintMap = new Map<string, SprintInfo>();
@@ -68,8 +70,8 @@ const EpicTimeline: React.FC<EpicTimelineProps> = ({ data, onNavigateToSprint })
         }
 
         const sprints = Array.from(sprintMap.values()).sort((a, b) => a.start - b.start);
-        const minTime = sprints.length > 0 ? sprints[0].start : Date.now();
-        const maxTime = sprints.length > 0 ? sprints[sprints.length - 1].end : Date.now();
+        const minTime = sprints.length > 0 ? sprints[0].start : openedAt;
+        const maxTime = sprints.length > 0 ? sprints[sprints.length - 1].end : openedAt;
         const totalSpan = maxTime - minTime || 1;
 
         const epicMap = new Map<string, JiraTask[]>();
@@ -101,7 +103,7 @@ const EpicTimeline: React.FC<EpicTimelineProps> = ({ data, onNavigateToSprint })
         }
 
         return { sprints, epics, minTime, maxTime, totalSpan, epicColors, jiraBaseUrl };
-    }, [data]);
+    }, [data, openedAt]);
 
     const labelWidth = 220;
     const rowHeight = 36;
@@ -123,7 +125,8 @@ const EpicTimeline: React.FC<EpicTimelineProps> = ({ data, onNavigateToSprint })
     const toggleEpic = (name: string) =>
         setHiddenEpicsArr(prev => {
             const set = new Set(prev);
-            set.has(name) ? set.delete(name) : set.add(name);
+            if (set.has(name)) set.delete(name);
+            else set.add(name);
             return Array.from(set);
         });
 
