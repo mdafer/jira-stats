@@ -86,6 +86,9 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, tabs }) => {
                 <button type="button" style={footerButton} onClick={logout}>
                     <LogOut size={14} /> Sign out
                 </button>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.5rem', opacity: 0.7 }}>
+                    v{__APP_VERSION__}
+                </div>
             </div>
 
             {changingPassword && (
