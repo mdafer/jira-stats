@@ -27,8 +27,9 @@ A modern, high-performance dashboard for visualizing Jira data, built with React
 
 ## Tech Stack
 
-- **Frontend**: React 19, TypeScript, Vite
-- **Styling**: Tailwind CSS
+- **Frontend**: React 19, TypeScript 6, Vite 8
+- **Backend**: Node.js 26, Express 5, SQLite (`node:sqlite`)
+- **Styling**: Plain CSS (`src/index.css`) and inline styles
 - **Icons**: Lucide React
 - **Data Fetching**: Custom hooks over the backend's Jira REST API sync
 - **State Management**: React Context and Hooks
@@ -38,8 +39,8 @@ A modern, high-performance dashboard for visualizing Jira data, built with React
 
 ### Prerequisites
 
-- Node.js (v18 or higher)
-- Yarn (preferred)
+- Node.js 26 (the current LTS; the Docker images use `node:26-alpine`)
+- Yarn 1: `npm install -g yarn` (Node 25 and later no longer bundle Corepack)
 - Jira API Token and Instance URL
 
 ### Installation
@@ -107,7 +108,7 @@ The production-ready files will be in the `dist` directory.
 yarn test
 ```
 
-Runs the leave-calculation unit tests (`src/**/*.test.ts`) with Node's built-in test runner (Node 22.18+).
+Runs the leave-calculation unit tests (`src/**/*.test.ts`) with Node's built-in test runner.
 
 ## Accounts and roles
 
@@ -203,7 +204,10 @@ the editable *Custom* rules:
   leave.
 - **Carry-over:** up to 5 unused days carry into the next year (editable under Rules); a negative balance carries in
   full.
-- **Public holidays** must be entered for each year under Rules. They only change how day counts are pre-filled.
+- **Public holidays** must be entered for each year under Rules (a holiday can span a date range). They are not working
+  days: they are left out of time-off day counts and of the Jira working-day figures (time spent, idle days). After
+  adding one, Rules lists the existing entries it affects so their day counts can be updated.
+- **Time off over the new year** is saved as one entry per year, each counting against its own year's balance.
 
 ## License
 
