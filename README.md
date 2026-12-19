@@ -4,26 +4,52 @@ A modern, high-performance dashboard for visualizing Jira data, built with React
 
 ## Features
 
-- **Overview**: High-level metrics including total tasks, completion rates, and cumulative effort.
-- **Sprint View**: Detailed breakdown of the current sprint's progress and velocity.
-- **Developer Table**: Performance metrics for individual developers, including total time spent and average task duration.
-- **Gantt Chart**: Visual timeline of issues and their dependencies.
-- **Issue Explorer**: Advanced filtering and searching of Jira issues with direct links to Jira.
-- **Idle Time View**: Identify bottlenecks and waiting periods in your workflow.
-- **Overtime View**: Track and analyze developer workload and potential burnout.
-- **Settings**: Configure Jira API credentials and dashboard preferences.
-- **Cache Management**: Jira data cached server-side in SQLite for performance; team settings and per-user view preferences are stored server-side too.
-- **Time Off**: Annual and sick leave per member and year, under Lebanese Labour Law or custom rules, with proration, carry-over, year closing, a full change log and Word/CSV reports.
-- **Accounts**: Sign-in with Admin, HR and Member roles.
+- **Overview**: total tasks, completion, story points and lead time, with points per sprint and the status mix.
+- **Sprints**: every sprint with its issues and idle days. Open one to see each developer's idle days and a status
+  timeline (Gantt chart) of its issues.
+- **Developers**: tasks, points and average development time per developer, with links to each of their sprints.
+- **Task Explorer**: search and filter every issue by developer, dates, key or summary, with links to Jira.
+- **Idle Time**: the days in a sprint when each developer had nothing in progress.
+- **Epic Timeline**: epics laid out across sprint dates; click a block to see its tasks.
+- **Reports**: what each developer actively worked on in a date range, exportable to Word.
+- **Time Off**: annual, sick and other leave per member and year, under Lebanese Labour Law or custom rules, with
+  proration, carry-over, sick-pay tiers, year closing, a full change log and Word/CSV reports.
+- **Working days**: the weekend and public holidays (one-time or recurring, importable from other years) are left out
+  of time-off day counts and of the Jira working-day figures. The time-off form lists every day it doesn't count, and
+  why.
+- **Accounts**: sign-in with Admin, HR and Member roles.
+- **Settings**: Jira sync status, refresh and cache controls, and the work week. Jira credentials come from `.env`.
+- **Storage**: Jira data is cached server-side in SQLite; accounts, time off, settings and per-user view preferences
+  are stored server-side too.
 
 ## Screenshots
 
-|                                                                        |                                                                        |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| ![Screenshot 1](screenshots/Screenshot_2-2-2026_235724_localhost.jpeg) | ![Screenshot 2](screenshots/Screenshot_2-2-2026_235734_localhost.jpeg) |
-| ![Screenshot 3](screenshots/Screenshot_2-2-2026_235740_localhost.jpeg) | ![Screenshot 4](screenshots/Screenshot_2-2-2026_235746_localhost.jpeg) |
-| ![Screenshot 5](screenshots/Screenshot_2-2-2026_235753_localhost.jpeg) | ![Screenshot 6](screenshots/Screenshot_2-2-2026_23579_localhost.jpeg)  |
-| ![Screenshot 7](screenshots/Screenshot_3-2-2026_0547_localhost.jpeg)   |                                                                        |
+Taken with made-up names, issue titles and project.
+
+### Jira analytics
+
+| | |
+| --- | --- |
+| **Overview**<br>![Overview](screenshots/02-overview.jpg) | **Sprints**<br>![Sprints](screenshots/03-sprints.jpg) |
+| **Sprint status timeline**<br>![Sprint status timeline](screenshots/04-sprint-timeline.jpg) | **Developers**<br>![Developers](screenshots/05-developers.jpg) |
+| **Task Explorer**<br>![Task Explorer](screenshots/06-task-explorer.jpg) | **Idle Time**<br>![Idle Time](screenshots/07-idle-time.jpg) |
+| **Epic Timeline**<br>![Epic Timeline](screenshots/08-epic-timeline.jpg) | **Reports**<br>![Reports](screenshots/09-reports.jpg) |
+
+### Time Off
+
+| | |
+| --- | --- |
+| **Time off per member**<br>![Time off per member](screenshots/10-time-off.jpg) | **Adding time off: split across years, with the days not counted**<br>![Adding time off](screenshots/11-time-off-form.jpg) |
+| **Annual leave balances**<br>![Annual leave balances](screenshots/12-annual-leave.jpg) | **Sick leave pay coverage**<br>![Sick leave](screenshots/13-sick-leave.jpg) |
+| **Members**<br>![Members](screenshots/14-members.jpg) | **Rule sets**<br>![Rule sets](screenshots/15-rules.jpg) |
+| **Weekend and public holidays**<br>![Weekend and public holidays](screenshots/16-weekend-and-holidays.jpg) | **Importing holidays from other years**<br>![Importing holidays](screenshots/17-holiday-import.jpg) |
+
+### Accounts and settings
+
+| | |
+| --- | --- |
+| **Sign in**<br>![Sign in](screenshots/01-sign-in.jpg) | **Users**<br>![Users](screenshots/18-users.jpg) |
+| **Settings**<br>![Settings](screenshots/19-settings.jpg) | |
 
 ## Tech Stack
 
@@ -139,8 +165,8 @@ docker compose exec backend npx tsx server/scripts/reset-password.ts admin
 
 | Role | Can do |
 | --- | --- |
-| **Admin** | Everything: Jira dashboards, all Time Off data and rules, user accounts (create, change role, disable, reset password), Jira settings and cache. |
-| **HR** | Time Off only: record and edit everyone's leave, manage members, carry-over exceptions, rules and public holidays, close and reopen years, export reports. No Jira dashboards and no user accounts. |
+| **Admin** | Everything: Jira dashboards, all Time Off data and rules, user accounts (create, change role, disable, reset password), the work week (weekend), Jira settings and cache. |
+| **HR** | Time Off only: record and edit everyone's leave, manage members, carry-over exceptions, rules and public holidays, close and reopen years, export reports. No Jira dashboards, no user accounts, and the weekend is read-only. |
 | **Member** | Jira dashboards (read-only), plus their own time off and balances, read-only. They cannot see other people's leave. |
 
 The Users page shows the same table in more detail. The server enforces every rule. Hiding buttons is only for
@@ -204,9 +230,17 @@ the editable *Custom* rules:
   leave.
 - **Carry-over:** up to 5 unused days carry into the next year (editable under Rules); a negative balance carries in
   full.
-- **Public holidays** must be entered for each year under Rules (a holiday can span a date range). They are not working
-  days: they are left out of time-off day counts and of the Jira working-day figures (time spent, idle days). After
-  adding one, Rules lists the existing entries it affects so their day counts can be updated.
+- **Public holidays** are entered under Rules, as a single day or a date range. They are not working days: they are left
+  out of time-off day counts and of the Jira working-day figures (time spent, idle days).
+  - A **recurring** holiday (e.g. New Year) falls on the same day every year. Removing it from a later year stops it
+    from that year on and keeps it for earlier years.
+  - A **one-time** holiday applies to its year only. Use it for holidays that move, such as Eid, entered each year as
+    announced. On a recurring holiday's date, it replaces that holiday for its year.
+  - **Import from other years** copies one-time holidays onto the same dates in the selected year, several at once,
+    each optionally as recurring. Holidays whose date moves between years are flagged and left unticked.
+  - After a change, Rules lists the existing entries it affects so their day counts can be updated.
+- **The weekend** is set by an admin under Rules (or Settings → Work Schedule) and applies to everyone. After a change,
+  Rules lists the entries that were counted with the old weekend.
 - **Time off over the new year** is saved as one entry per year, each counting against its own year's balance.
 
 ## License

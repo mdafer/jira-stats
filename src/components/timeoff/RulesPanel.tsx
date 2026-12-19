@@ -263,7 +263,7 @@ const WeekendCard: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                     </button>
                 )}
             </div>
-            <p style={{ ...mutedText, fontSize: '0.8rem', marginTop: 0 }}>
+            <p style={{ ...mutedText, fontSize: '0.8rem', margin: '0 0 0.75rem' }}>
                 Weekend days are not working days: they don't count towards time off, and the Jira views leave them out of
                 working-day figures. Applies to everyone (also under Settings → Work Schedule).
                 {!updateWorkDays && ' Only an admin can change it.'}
