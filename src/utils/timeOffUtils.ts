@@ -1,4 +1,4 @@
-import type { TimeOffEntry } from '../services/timeOffService';
+import type { PublicHoliday, TimeOffEntry } from '../services/timeOffService';
 import { workDaysInRange } from './dateUtils.ts';
 
 /** Parse yyyy-mm-dd as a local date (new Date('yyyy-mm-dd') would be UTC midnight). */
@@ -35,6 +35,45 @@ export const workDaysBetween = (startIso: string, endIso: string, workDays: numb
 };
 
 export const isDated = (e: TimeOffEntry) => !!(e.startDate && e.endDate);
+
+/** A run of consecutive days in a range that the pre-filled day count leaves out, and why. */
+export interface UncountedRun {
+    startDate: string;
+    endDate: string;
+    days: number;
+    /** holiday: a public holiday on a working day. weekend: a day the work week leaves out. */
+    reason: 'holiday' | 'weekend';
+    /** Holiday names on these days; for a weekend, a holiday that falls on it anyway. */
+    names: string[];
+}
+
+/** The days of a range not counted as working days, grouped into runs with the same reason. */
+export const uncountedDays = (startIso: string, endIso: string, workDays: number[], holidays: readonly PublicHoliday[]): UncountedRun[] => {
+    const runs: UncountedRun[] = [];
+    if (!startIso || !endIso || startIso > endIso) return runs;
+    const names = new Map<string, string>();
+    for (const h of holidays) if (h.date >= startIso && h.date <= endIso) names.set(h.date, h.name);
+    const end = parseIsoLocal(endIso);
+    let prevIso = '';
+    for (const d = parseIsoLocal(startIso); d <= end; d.setDate(d.getDate() + 1)) {
+        const iso = toIsoDate(d);
+        const name = names.get(iso);
+        const reason = !workDays.includes(d.getDay()) ? 'weekend' : name !== undefined ? 'holiday' : null;
+        if (reason) {
+            const last = runs[runs.length - 1];
+            // A holiday run continues only while the name stays the same, so each holiday is listed by name.
+            if (last && last.endDate === prevIso && last.reason === reason && (reason === 'weekend' || last.names[0] === name)) {
+                last.endDate = iso;
+                last.days++;
+                if (name !== undefined && !last.names.includes(name)) last.names.push(name);
+            } else {
+                runs.push({ startDate: iso, endDate: iso, days: 1, reason, names: name !== undefined ? [name] : [] });
+            }
+        }
+        prevIso = iso;
+    }
+    return runs;
+};
 
 /** A date range cut at each new year: time off is recorded per calendar year. */
 export const splitByYear = (startIso: string, endIso: string): { year: number; startDate: string; endDate: string }[] => {

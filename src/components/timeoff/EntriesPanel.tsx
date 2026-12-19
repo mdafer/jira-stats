@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, ChevronDown, ChevronRight, AlertTriangle, FileCheck2, FileX2, Lock } from 'lucide-react';
 import { timeOffApi, type TimeOffEntry, type TimeOffInput } from '../../services/timeOffService';
-import { formatDays, formatEntryDates, isDated, splitByYear, summarizeByMember, toIsoDate, typesInUse, workDaysBetween } from '../../utils/timeOffUtils';
+import { formatDays, formatEntryDates, isDated, parseIsoLocal, splitByYear, summarizeByMember, toIsoDate, typesInUse, uncountedDays, workDaysBetween, type UncountedRun } from '../../utils/timeOffUtils';
 import { ANNUAL_LEAVE_TYPE, SICK_TYPE } from '../../utils/leavePolicy';
 import { employedIn, type TimeOffCtx } from './context';
 import { ConfirmDelete, EmptyState, ErrorText, FormBox, HelpTip, Pill, TypeBadge } from './ui';
@@ -41,6 +41,29 @@ const plausibleDate = (iso: string) => /^\d{4}-\d{2}-\d{2}$/.test(iso) && Number
 const rangeParts = (startIso: string, endIso: string) =>
     plausibleDate(startIso) && plausibleDate(endIso) && startIso <= endIso ? splitByYear(startIso, endIso) : null;
 
+// Built in parts: with a year, en-GB adds a comma after the weekday ("Sun, 3 Jan 2027").
+const fmtRunDay = (iso: string, withYear: boolean) => {
+    const d = parseIsoLocal(iso);
+    const day = d.toLocaleDateString('en-GB', withYear ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
+    return `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${day}`;
+};
+
+/** "Thu 24 Dec" or "Sat 26 – Sun 27 Dec", with the year when it isn't the year the range starts in. */
+const runDates = (r: UncountedRun, startYear: string) => {
+    const withYear = !r.startDate.startsWith(startYear);
+    return r.startDate === r.endDate
+        ? fmtRunDay(r.startDate, withYear)
+        : `${fmtRunDay(r.startDate, false)} – ${fmtRunDay(r.endDate, withYear || !r.endDate.startsWith(startYear))}`;
+};
+
+const runReason = (r: UncountedRun) => {
+    if (r.reason === 'holiday') return `${r.names.join(', ')} (public holiday)`;
+    return r.names.length ? `Weekend (also ${r.names.join(', ')})` : 'Weekend';
+};
+
+/** Runs listed before "Show all", so long ranges don't push the form down. */
+const UNCOUNTED_PREVIEW = 6;
+
 const formFromEntry = (e: TimeOffEntry): FormState => ({
     id: e.id,
     member: e.member,
@@ -69,6 +92,7 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
     const [expanded, setExpanded] = useState<Set<string>>(() => new Set(ctx.canEdit ? [] : ctx.data.members.map(m => m.name)));
     const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
+    const [showAllUncounted, setShowAllUncounted] = useState(false);
 
     const entries = useMemo(() => data.entries.filter(e => e.year === year), [data.entries, year]);
     const summaries = useMemo(() => summarizeByMember(entries), [entries]);
@@ -100,11 +124,13 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
     const openNew = (member = '') => {
         setForm(emptyForm(year, workDays, holidaySet, member));
         setFormError(null);
+        setShowAllUncounted(false);
     };
 
     const openEdit = (e: TimeOffEntry) => {
         setForm(formFromEntry(e));
         setFormError(null);
+        setShowAllUncounted(false);
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -120,11 +146,11 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
         return clash ? `Overlaps existing ${clash.type.toLowerCase()} on ${formatEntryDates(clash)}` : null;
     }, [form, data.entries]);
 
-    // Holidays falling inside the chosen range, to explain the pre-filled day count.
-    const holidaysInRange = useMemo(() => {
+    // Days in the chosen range left out of the pre-filled count, and why, so the number can be checked.
+    const uncounted = useMemo(() => {
         if (!form || !form.datesKnown || !rangeParts(form.startDate, form.endDate)) return [];
-        return data.settings.publicHolidays.filter(h => h.date >= form.startDate && h.date <= form.endDate);
-    }, [form, data.settings.publicHolidays]);
+        return uncountedDays(form.startDate, form.endDate, workDays, data.settings.publicHolidays);
+    }, [form, workDays, data.settings.publicHolidays]);
 
     // Employment-date check mirrors the server so the user sees it before saving.
     const employmentWarning = useMemo(() => {
@@ -333,6 +359,39 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                         </>}
                     </div>
                 )}
+                {uncounted.length > 0 && (() => {
+                    const total = uncounted.reduce((s, r) => s + r.days, 0);
+                    const calendarDays = Math.round((parseIsoLocal(form.endDate).getTime() - parseIsoLocal(form.startDate).getTime()) / 86_400_000) + 1;
+                    const shown = showAllUncounted ? uncounted : uncounted.slice(0, UNCOUNTED_PREVIEW);
+                    const startYear = form.startDate.slice(0, 4);
+                    return (
+                        <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.6rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-main)' }}>
+                                Not counted: {formatDays(total)} of {formatDays(calendarDays)}
+                                <HelpTip label="Why aren't these days counted?">
+                                    Only working days count as time off. The weekend days and public holidays are set under Rules
+                                    (an admin sets the weekend). A holiday that falls on a weekend is listed as the weekend.
+                                </HelpTip>
+                            </div>
+                            <ul style={{ margin: '0.3rem 0 0', paddingLeft: '1.1rem', lineHeight: 1.6 }}>
+                                {shown.map(r => (
+                                    <li key={r.startDate}>
+                                        <span style={{ color: 'var(--text-main)' }}>{runDates(r, startYear)}</span> — {runReason(r)}
+                                    </li>
+                                ))}
+                            </ul>
+                            {uncounted.length > UNCOUNTED_PREVIEW && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowAllUncounted(v => !v)}
+                                    style={{ background: 'none', border: 'none', padding: 0, marginTop: '0.2rem', color: 'var(--primary)', cursor: 'pointer', fontSize: '0.8rem' }}
+                                >
+                                    {showAllUncounted ? 'Show fewer' : `Show all ${uncounted.length}`}
+                                </button>
+                            )}
+                        </div>
+                    );
+                })()}
                 {reversed && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--warning)', marginTop: '0.6rem' }}>
                         <AlertTriangle size={14} /> "To" is before "From".
@@ -370,8 +429,7 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
 
                 {form.datesKnown && (
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
-                        Days are pre-filled with the work days in the range, minus public holidays (Rules → Public holidays). Adjust for half days.
-                        {holidaysInRange.length > 0 && <> Excluded: {holidaysInRange.map(h => `${h.name} (${h.date})`).join(', ')}.</>}
+                        Days are pre-filled with the working days in the range: weekends and public holidays aren't counted. Adjust for half days.
                     </div>
                 )}
                 {employmentWarning && (

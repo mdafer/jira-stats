@@ -235,3 +235,26 @@ it('splitByYear cuts a range at the new year', async () => {
     ]);
     assert.deepEqual(splitByYear('2026-03-02', '2026-03-06'), [{ year: 2026, startDate: '2026-03-02', endDate: '2026-03-06' }]);
 });
+
+it('uncountedDays lists holidays and days off with their reasons', async () => {
+    const { uncountedDays } = await import('./timeOffUtils.ts');
+    const holidays = [
+        { date: '2026-12-24', name: 'Christmas Eve' },
+        { date: '2026-12-25', name: 'Christmas' },
+        { date: '2026-12-26', name: 'Boxing Day' },
+        { date: '2027-01-01', name: 'New Year' },
+    ];
+    // Mon-Fri; Thu 24 Dec 2026 to Sun 3 Jan 2027.
+    const runs = uncountedDays('2026-12-24', '2027-01-03', [1, 2, 3, 4, 5], holidays);
+    assert.deepEqual(runs.map(r => [r.startDate, r.endDate, r.days, r.reason, r.names]), [
+        ['2026-12-24', '2026-12-24', 1, 'holiday', ['Christmas Eve']],
+        ['2026-12-25', '2026-12-25', 1, 'holiday', ['Christmas']],
+        ['2026-12-26', '2026-12-27', 2, 'weekend', ['Boxing Day']],
+        ['2027-01-01', '2027-01-01', 1, 'holiday', ['New Year']],
+        ['2027-01-02', '2027-01-03', 2, 'weekend', []],
+    ]);
+    // The weekend follows the work week: with a Friday-Saturday weekend, Sunday 3 Jan is counted.
+    const friSat = uncountedDays('2027-01-01', '2027-01-03', [0, 1, 2, 3, 4], holidays);
+    assert.deepEqual(friSat.map(r => [r.startDate, r.endDate, r.reason, r.names]), [['2027-01-01', '2027-01-02', 'weekend', ['New Year']]]);
+    assert.deepEqual(uncountedDays('2026-12-21', '2026-12-23', [1, 2, 3, 4, 5], holidays), []);
+});
