@@ -5,6 +5,7 @@ import { timeOffApi, type TimeOffData, type TimeOffLogEntry } from '../services/
 import { exportSickLeaveWord, exportTimeOffCsv, exportTimeOffWord } from '../utils/timeOffExport';
 import { useAuth } from '../auth/AuthContext';
 import { canManageTimeOff } from '../constants/permissions';
+import { expandHolidays } from '../utils/timeOffUtils';
 import type { TimeOffCtx } from './timeoff/context';
 import { buttonStyle, errorMessage, inputStyle, labelStyle } from './timeoff/styles';
 import { Pill } from './timeoff/ui';
@@ -79,7 +80,9 @@ const TimeOffView: React.FC<TimeOffViewProps> = ({ workDays, onHolidaysChanged, 
     }, [data, currentYear, year]);
 
     const membersByName = useMemo(() => new Map((data?.members || []).map(m => [m.name, m])), [data]);
-    const holidaySet = useMemo(() => new Set((data?.settings.publicHolidays || []).map(h => h.date)), [data]);
+    // Every holiday date, recurring ones repeated for each year time off can be entered for.
+    const holidays = useMemo(() => expandHolidays(data?.settings.publicHolidays || [], 1990, 2100), [data]);
+    const holidaySet = useMemo(() => new Set(holidays.map(h => h.date)), [holidays]);
     const closedYears = useMemo(() => new Set((data?.closures || []).map(c => c.year)), [data]);
     const isClosed = useCallback((y: number) => closedYears.has(y), [closedYears]);
 
@@ -95,7 +98,7 @@ const TimeOffView: React.FC<TimeOffViewProps> = ({ workDays, onHolidaysChanged, 
     };
 
     const ctx: TimeOffCtx | null = data && {
-        data, year, setYear, yearOptions, workDays, canEdit, reload, membersByName, holidaySet, isClosed, onHolidaysChanged,
+        data, year, setYear, yearOptions, workDays, canEdit, reload, membersByName, holidays, holidaySet, isClosed, onHolidaysChanged,
         updateWorkDays: onUpdateWorkDays,
     };
     const hasYearEntries = !!data?.entries.some(e => e.year === year);

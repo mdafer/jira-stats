@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { History, ChevronDown, ChevronRight } from 'lucide-react';
-import type { LeaveRules, TimeOffLogEntry } from '../../services/timeOffService';
-import { describeChanges, formatDays, formatEntryDates } from '../../utils/timeOffUtils';
+import type { LeaveRules, PublicHoliday, TimeOffLogEntry } from '../../services/timeOffService';
+import { describeChanges, formatDays, formatEntryDates, groupHolidays } from '../../utils/timeOffUtils';
 import { POLICY_LABELS } from '../../utils/leavePolicy';
 import { formatShortDate, num } from './styles';
 
@@ -82,15 +82,25 @@ const describeUnsafe = (l: TimeOffLogEntry): { subject: string; detail: string }
         }
         case 'setting': {
             if (subj.key === 'publicHolidays') {
-                const before: { date: string; name: string }[] = l.before?.value || [];
-                const after: { date: string; name: string }[] = l.after?.value || [];
-                const key = (h: { date: string; name: string }) => `${h.date}|${h.name}`;
-                const added = after.filter(h => !before.some(x => key(x) === key(h)));
-                const removed = before.filter(h => !after.some(x => key(x) === key(h)));
-                const fmt = (h: { date: string; name: string }) => `${h.name} (${formatShortDate(h.date)})`;
+                const before: PublicHoliday[] = l.before?.value || [];
+                const after: PublicHoliday[] = l.after?.value || [];
+                const at = (h: PublicHoliday) => `${h.date}|${h.name}`;
+                const repeats = (h: PublicHoliday) => h.recurring ? `every year${h.untilYear ? ` until ${h.untilYear}` : ''}` : 'one-time';
+                const prev = new Map(before.map(h => [at(h), h]));
+                const next = new Map(after.map(h => [at(h), h]));
+                const added = after.filter(h => !prev.has(at(h)));
+                const removed = before.filter(h => !next.has(at(h)));
+                const changed = after.filter(h => prev.has(at(h)) && repeats(prev.get(at(h))!) !== repeats(h));
+                // Consecutive dates of one holiday read as one range, e.g. "Year-end closure (24 Dec – 28 Dec 2026, every year)".
+                const range = (g: { from: string; to: string }) => g.from === g.to ? formatShortDate(g.from) : formatEntryDates({ startDate: g.from, endDate: g.to });
+                const list = (hs: PublicHoliday[]) => groupHolidays(hs)
+                    .map(g => `${g.name} (${range(g)}${g.items[0].recurring ? `, ${repeats(g.items[0])}` : ''})`).join(', ');
+                const changes = groupHolidays(changed)
+                    .map(g => `${g.name} (${range(g)}): ${repeats(prev.get(at(g.items[0]))!)} → ${repeats(g.items[0])}`).join(', ');
                 const parts = [
-                    added.length ? `Added ${added.map(fmt).join(', ')}` : '',
-                    removed.length ? `Removed ${removed.map(fmt).join(', ')}` : '',
+                    added.length ? `Added ${list(added)}` : '',
+                    removed.length ? `Removed ${list(removed)}` : '',
+                    changed.length ? `Changed ${changes}` : '',
                 ].filter(Boolean);
                 return { subject: '—', detail: `Public holidays — ${parts.join(' · ') || 'no changes'}` };
             }

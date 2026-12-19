@@ -52,7 +52,11 @@ export type CarryoverInput = Pick<CarryoverOverride, 'member' | 'year' | 'days' 
 export interface AnnualTier { minYears: number; days: number }
 export interface SickTier { minMonths: number; fullPayDays: number; halfPayDays: number }
 export interface LeaveRules { annualTiers: AnnualTier[]; sickTiers: SickTier[] }
-export interface PublicHoliday { date: string; name: string }
+/**
+ * A public holiday. A one-time holiday applies on its date only. A recurring one applies on the same
+ * day every year from the year of its date, up to untilYear when it was stopped.
+ */
+export interface PublicHoliday { date: string; name: string; recurring?: boolean; untilYear?: number }
 
 export interface LeaveSettings {
     carryoverCap: number;

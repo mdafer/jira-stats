@@ -1,6 +1,6 @@
 import type { ClosureRow, LeaveRules, Policy, TeamMember, TimeOffData } from '../../services/timeOffService';
 import { annualBalances, rulesForPolicy, sickLeaveSummary, type SickSummary, type YearBalance } from '../../utils/leavePolicy';
-import { parseIsoLocal } from '../../utils/timeOffUtils';
+import { parseIsoLocal, type HolidayDay } from '../../utils/timeOffUtils';
 
 /** What every Time Off panel gets from the shell. */
 export interface TimeOffCtx {
@@ -14,6 +14,8 @@ export interface TimeOffCtx {
     /** Re-fetches all data and the log after a change. */
     reload: () => Promise<void>;
     membersByName: Map<string, TeamMember>;
+    /** Every public holiday by date, recurring ones repeated each year. */
+    holidays: readonly HolidayDay[];
     /** Public holiday dates (yyyy-mm-dd), excluded when pre-filling working days. */
     holidaySet: ReadonlySet<string>;
     isClosed: (year: number) => boolean;

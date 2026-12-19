@@ -258,3 +258,58 @@ it('uncountedDays lists holidays and days off with their reasons', async () => {
     assert.deepEqual(friSat.map(r => [r.startDate, r.endDate, r.reason, r.names]), [['2027-01-01', '2027-01-02', 'weekend', ['New Year']]]);
     assert.deepEqual(uncountedDays('2026-12-21', '2026-12-23', [1, 2, 3, 4, 5], holidays), []);
 });
+
+it('holidayImportCandidates merges holidays across years and maps them onto the target year', async () => {
+    const { holidayImportCandidates } = await import('./timeOffUtils.ts');
+    const all = [
+        { date: '2024-01-01', name: 'New Year' },
+        { date: '2024-02-29', name: 'Leap Day' },
+        { date: '2024-04-10', name: 'Eid al-Fitr' },
+        { date: '2024-04-11', name: 'Eid al-Fitr' },
+        { date: '2025-01-01', name: 'New Year' },
+        { date: '2025-03-30', name: 'Eid al-Fitr' },
+        { date: '2025-12-25', name: 'Christmas' },
+        { date: '2026-12-25', name: 'Christmas' },
+        { date: '2026-05-01', name: 'Labour Day' },
+        { date: '2027-05-01', name: 'Workers Day' },
+        { date: '2027-03-20', name: 'Eid al-Fitr' },
+    ];
+    const c = holidayImportCandidates(all, 2027);
+    assert.deepEqual(c.map(x => [x.name, x.dates, x.sourceYears, x.present, x.replaces.length, x.moves]), [
+        ['New Year', ['2027-01-01'], [2025, 2024], false, 0, false],
+        ['Eid al-Fitr', ['2027-03-30'], [2025], false, 0, true],
+        ['Eid al-Fitr', ['2027-04-10', '2027-04-11'], [2024], false, 0, true],
+        ['Labour Day', ['2027-05-01'], [2026], false, 1, false],
+        ['Christmas', ['2027-12-25'], [2026, 2025], false, 0, false],
+    ]);
+    // 29 Feb has no date in 2027, so Leap Day isn't offered; Christmas is already in 2026.
+    assert.equal(holidayImportCandidates(all, 2026).find(x => x.name === 'Christmas')?.present, true);
+});
+
+it('expandHolidays repeats recurring holidays each year, and a one-time holiday replaces one', async () => {
+    const { expandHolidays, holidayImportCandidates } = await import('./timeOffUtils.ts');
+    const stored = [
+        { date: '2025-01-01', name: 'New Year', recurring: true },
+        { date: '2024-02-29', name: 'Leap Day', recurring: true },
+        { date: '2025-12-25', name: 'Christmas', recurring: true, untilYear: 2026 },
+        { date: '2026-01-01', name: 'New Year (moved)' },
+        { date: '2026-04-10', name: 'Eid al-Fitr' },
+    ];
+    assert.deepEqual(expandHolidays(stored, 2024, 2028).map(h => [h.date, h.name, h.recurring]), [
+        ['2024-02-29', 'Leap Day', true],
+        ['2025-01-01', 'New Year', true],
+        ['2025-12-25', 'Christmas', true],
+        ['2026-01-01', 'New Year (moved)', false],
+        ['2026-04-10', 'Eid al-Fitr', false],
+        ['2026-12-25', 'Christmas', true],
+        ['2027-01-01', 'New Year', true],
+        ['2028-01-01', 'New Year', true],
+        ['2028-02-29', 'Leap Day', true],
+    ]);
+    // Only one-time holidays are offered for import; a recurring one already covers the date.
+    assert.deepEqual(holidayImportCandidates(stored, 2027).map(c => [c.name, c.dates]), [
+        ['New Year (moved)', ['2027-01-01']],
+        ['Eid al-Fitr', ['2027-04-10']],
+    ]);
+    assert.equal(holidayImportCandidates(stored, 2027)[0].replaces[0].name, 'New Year');
+});

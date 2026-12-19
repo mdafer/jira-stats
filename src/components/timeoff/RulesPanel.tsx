@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Scale, Pencil, Plus, Trash2, RotateCcw, CalendarOff, CalendarDays } from 'lucide-react';
+import { Scale, Pencil, Plus, Trash2, RotateCcw, CalendarOff, CalendarDays, Copy, Repeat } from 'lucide-react';
 import { timeOffApi, type LeaveRules, type Policy, type PublicHoliday, type TimeOffEntry } from '../../services/timeOffService';
 import { ANNUAL_LEAVE_TYPE, POLICY_LABELS, annualTierLabel, daysAsMonths, sickTierLabel } from '../../utils/leavePolicy';
 import type { TimeOffCtx } from './context';
 import { ErrorText, Pill } from './ui';
 import { buttonStyle, errorMessage, formatShortDate, inputStyle, labelStyle, mutedText, num } from './styles';
-import { formatEntryDates, parseIsoLocal, toIsoDate, workDaysBetween } from '../../utils/timeOffUtils';
+import { formatEntryDates, groupHolidays, holidayImportCandidates, parseIsoLocal, toIsoDate, workDaysBetween, type HolidayDay, type HolidayGroup } from '../../utils/timeOffUtils';
 
 const smallInput: React.CSSProperties = { ...inputStyle, width: 80, padding: '0.35rem 0.5rem' };
 
@@ -125,23 +125,6 @@ const datesBetween = (from: string, to: string): string[] => {
     const out: string[] = [];
     for (let d = from; d <= to && out.length <= MAX_RANGE_DAYS; d = nextDay(d)) out.push(d);
     return out;
-};
-
-/** Consecutive dates with the same name shown as one holiday (e.g. a three-day Eid). */
-interface HolidayGroup { from: string; to: string; name: string; dates: string[] }
-
-const groupHolidays = (holidays: PublicHoliday[]): HolidayGroup[] => {
-    const groups: HolidayGroup[] = [];
-    for (const h of [...holidays].sort((a, b) => a.date.localeCompare(b.date))) {
-        const last = groups[groups.length - 1];
-        if (last && last.name === h.name && nextDay(last.to) === h.date) {
-            last.to = h.date;
-            last.dates.push(h.date);
-        } else {
-            groups.push({ from: h.date, to: h.date, name: h.name, dates: [h.date] });
-        }
-    }
-    return groups;
 };
 
 const rangeLabel = (from: string, to: string) =>
@@ -338,6 +321,165 @@ const WeekendCard: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
     );
 };
 
+/**
+ * Ends recurring holidays that `matches` picks from `year` on: one that started earlier stops the year
+ * before; one starting in or after `year` is removed. Earlier years keep their holidays.
+ */
+const stopRecurringFrom = (stored: PublicHoliday[], matches: (h: PublicHoliday) => boolean, year: number): PublicHoliday[] =>
+    stored.flatMap(h => {
+        if (!h.recurring || !matches(h) || (h.untilYear !== undefined && h.untilYear < year)) return [h];
+        return Number(h.date.slice(0, 4)) >= year ? [] : [{ ...h, untilYear: year - 1 }];
+    });
+
+/** Puts a holiday on `dates`: recurring from their year on, or one-time. What was on those dates gives way. */
+const placeHoliday = (stored: PublicHoliday[], dates: string[], name: string, recurring: boolean, year: number): PublicHoliday[] => {
+    const onDates = new Set(dates);
+    const monthDays = new Set(dates.map(d => d.slice(5)));
+    let next = stored.filter(h => h.recurring || !onDates.has(h.date));
+    if (recurring) next = stopRecurringFrom(next, h => monthDays.has(h.date.slice(5)), year);
+    return [...next, ...dates.map(date => (recurring ? { date, name, recurring: true } : { date, name }))];
+};
+
+const repeatsLabel = (g: HolidayGroup<HolidayDay>) => {
+    const src = g.items[0].source;
+    if (!g.items[0].recurring) return <span style={{ color: 'var(--text-muted)' }}>This year only</span>;
+    return (
+        <>
+            Every year
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                {' · '}since {src.date.slice(0, 4)}{src.untilYear ? `, until ${src.untilYear}` : ''}
+            </span>
+        </>
+    );
+};
+
+const checkboxRow: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', cursor: 'pointer' };
+
+/** Copy one-time holidays from other years onto the same dates in this year, several at once. */
+const HolidayImport: React.FC<{
+    ctx: TimeOffCtx;
+    saving: boolean;
+    onImport: (next: PublicHoliday[]) => void;
+    onCancel: () => void;
+}> = ({ ctx, saving, onImport, onCancel }) => {
+    const { year } = ctx;
+    const stored = ctx.data.settings.publicHolidays;
+    const candidates = useMemo(() => holidayImportCandidates(stored, year), [stored, year]);
+    const sourceYears = useMemo(() => [...new Set(candidates.flatMap(c => c.sourceYears))].sort((a, b) => b - a), [candidates]);
+    const [fromYear, setFromYear] = useState<number | 'all'>('all');
+    // Fixed-date holidays are ticked to start with; ones whose date moves are left for the user to check.
+    const [selected, setSelected] = useState<Set<string>>(() =>
+        new Set(candidates.filter(c => !c.present && !c.moves && c.replaces.length === 0).map(c => c.key)));
+    // Entered on the same date in two or more years: most likely a fixed-date holiday, so offer it as recurring.
+    const [recurring, setRecurring] = useState<Set<string>>(() =>
+        new Set(candidates.filter(c => !c.moves && c.sourceYears.length > 1).map(c => c.key)));
+
+    const visible = candidates.filter(c => fromYear === 'all' || c.sourceYears.includes(fromYear));
+    const selectable = visible.filter(c => !c.present);
+    const chosen = candidates.filter(c => selected.has(c.key) && !c.present);
+    const allTicked = selectable.length > 0 && selectable.every(c => selected.has(c.key));
+    const toggleIn = (set: Set<string>, key: string) => {
+        const next = new Set(set);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+    };
+
+    const runImport = () => {
+        let next = [...stored];
+        for (const c of chosen) next = placeHoliday(next, c.dates, c.name, recurring.has(c.key), year);
+        onImport(next);
+    };
+
+    return (
+        <div style={{ marginBottom: '0.75rem', padding: '0.75rem 1rem', border: '1px solid var(--border)', borderRadius: '8px', background: 'rgba(15,23,42,0.35)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: '0.9rem' }}>Import into {year}</strong>
+                {sourceYears.length > 1 && (
+                    <label style={{ ...checkboxRow, color: 'var(--text-muted)' }}>
+                        From
+                        <select value={fromYear} onChange={e => setFromYear(e.target.value === 'all' ? 'all' : Number(e.target.value))} style={{ ...inputStyle, width: 'auto', padding: '0.3rem 0.5rem' }}>
+                            <option value="all">all years</option>
+                            {sourceYears.map(y => <option key={y} value={y}>{y}</option>)}
+                        </select>
+                    </label>
+                )}
+            </div>
+            <p style={{ ...mutedText, fontSize: '0.78rem', margin: '0.4rem 0 0.6rem' }}>
+                One-time holidays from other years, on the same day in {year}. Recurring holidays already apply every year.
+                Holidays whose date moves (like Eid) aren't ticked: check their {year} dates first. Tick "Every year" to make one recurring from {year}.
+            </p>
+            {candidates.length === 0 ? (
+                <div style={{ ...mutedText, fontSize: '0.85rem' }}>There are no one-time holidays in other years to import.</div>
+            ) : (
+                <table>
+                    <thead>
+                        <tr>
+                            <th style={{ width: 28 }}>
+                                <input
+                                    type="checkbox"
+                                    aria-label="Select all"
+                                    checked={allTicked}
+                                    disabled={selectable.length === 0}
+                                    onChange={() => setSelected(prev => {
+                                        const next = new Set(prev);
+                                        for (const c of selectable) {
+                                            if (allTicked) next.delete(c.key);
+                                            else next.add(c.key);
+                                        }
+                                        return next;
+                                    })}
+                                />
+                            </th>
+                            <th>Holiday</th><th>Dates in {year}</th><th>Entered for</th><th>Every year</th><th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {visible.map(c => (
+                            <tr key={c.key} style={{ opacity: c.present ? 0.55 : 1 }}>
+                                <td>
+                                    <input type="checkbox" aria-label={`Import ${c.name}`} disabled={c.present} checked={!c.present && selected.has(c.key)} onChange={() => setSelected(prev => toggleIn(prev, c.key))} />
+                                </td>
+                                <td>{c.name}</td>
+                                <td style={{ whiteSpace: 'nowrap' }}>
+                                    {rangeLabel(c.dates[0], c.dates[c.dates.length - 1])}
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                        {' · '}{c.dates.length === 1
+                                            ? WEEKDAY.format(parseIsoLocal(c.dates[0]))
+                                            : `${WEEKDAY.format(parseIsoLocal(c.dates[0]))} – ${WEEKDAY.format(parseIsoLocal(c.dates[c.dates.length - 1]))}`}
+                                    </span>
+                                </td>
+                                <td style={{ color: 'var(--text-muted)' }}>{c.sourceYears.join(', ')}</td>
+                                <td>
+                                    <input type="checkbox" aria-label={`${c.name} every year`} disabled={c.present} checked={recurring.has(c.key)} onChange={() => setRecurring(prev => toggleIn(prev, c.key))} />
+                                </td>
+                                <td style={{ fontSize: '0.78rem' }}>
+                                    {c.present ? <span style={{ color: 'var(--text-muted)' }}>Already in {year}</span> : (
+                                        <>
+                                            {c.moves && <span style={{ color: 'var(--warning)' }}>Date moves between years — check it</span>}
+                                            {c.replaces.length > 0 && (
+                                                <span style={{ color: 'var(--warning)' }}>
+                                                    {c.moves ? '; r' : 'R'}eplaces {[...new Set(c.replaces.map(r => r.name))].join(', ')} in {year}
+                                                </span>
+                                            )}
+                                        </>
+                                    )}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+                <button type="button" disabled={saving || chosen.length === 0} onClick={runImport} style={buttonStyle('primary', saving || chosen.length === 0)}>
+                    {saving ? 'Importing…' : `Import ${chosen.length} holiday${chosen.length === 1 ? '' : 's'}`}
+                </button>
+                <button type="button" onClick={onCancel} style={buttonStyle('ghost')}>Cancel</button>
+            </div>
+        </div>
+    );
+};
+
 /** Public holidays for the selected year. Working days that are holidays don't count towards time off. */
 const HolidaysCard: React.FC<{
     ctx: TimeOffCtx;
@@ -345,9 +487,10 @@ const HolidaysCard: React.FC<{
     save: (holidays: PublicHoliday[], done: () => void) => void;
 }> = ({ ctx, saving, save }) => {
     const { data, year, canEdit, workDays, holidaySet } = ctx;
-    const all = data.settings.publicHolidays;
-    const groups = useMemo(() => groupHolidays(all.filter(h => h.date.startsWith(`${year}-`))), [all, year]);
-    const [adding, setAdding] = useState<{ from: string; to: string; name: string } | null>(null);
+    const stored = data.settings.publicHolidays;
+    const groups = useMemo(() => groupHolidays(ctx.holidays.filter(h => h.date.startsWith(`${year}-`))), [ctx.holidays, year]);
+    const [adding, setAdding] = useState<{ from: string; to: string; name: string; recurring: boolean } | null>(null);
+    const [importing, setImporting] = useState(false);
     const [confirmFrom, setConfirmFrom] = useState<string | null>(null);
 
     const addDates = adding && adding.from ? datesBetween(adding.from, adding.to && adding.to >= adding.from ? adding.to : adding.from) : [];
@@ -355,44 +498,70 @@ const HolidaysCard: React.FC<{
         : adding.to && adding.from && adding.to < adding.from ? 'The end date is before the start date.'
             : addDates.length > MAX_RANGE_DAYS ? `A holiday can span at most ${MAX_RANGE_DAYS} days.`
                 : null;
-    const replacing = addDates.filter(d => all.some(h => h.date === d)).length;
+    const replacing = addDates.filter(d => holidaySet.has(d)).length;
     const canAdd = !!adding && !!adding.from && !!adding.name.trim() && !addError && !saving;
 
     const add = () => {
         if (!adding || !canAdd) return;
-        const dates = new Set(addDates);
-        save([...all.filter(h => !dates.has(h.date)), ...addDates.map(date => ({ date, name: adding.name.trim() }))], () => setAdding(null));
+        save(placeHoliday(stored, addDates, adding.name.trim(), adding.recurring, year), () => setAdding(null));
     };
 
-    const remove = (g: HolidayGroup) => {
-        const dates = new Set(g.dates);
-        save(all.filter(h => !dates.has(h.date)), () => setConfirmFrom(null));
+    const sourcesOf = (g: HolidayGroup<HolidayDay>) => new Set(g.items.map(i => i.source));
+    /** A one-time holiday is deleted; a recurring one stops from this year on, or is deleted from every year. */
+    const remove = (g: HolidayGroup<HolidayDay>, everyYear = false) => {
+        const sources = sourcesOf(g);
+        const next = g.items[0].recurring && !everyYear
+            ? stopRecurringFrom(stored, h => sources.has(h), year)
+            : stored.filter(h => !sources.has(h));
+        save(next, () => setConfirmFrom(null));
+    };
+    /** Turns a one-time holiday into a recurring one from this year; later one-time copies of it are dropped. */
+    const makeRecurring = (g: HolidayGroup<HolidayDay>) => {
+        const sources = sourcesOf(g);
+        const monthDays = new Set(g.dates.map(d => d.slice(5)));
+        const laterCopies = (h: PublicHoliday) => !h.recurring && h.name === g.name && monthDays.has(h.date.slice(5)) && h.date > `${year}-12-31`;
+        save(placeHoliday(stored.filter(h => !sources.has(h) && !laterCopies(h)), g.dates, g.name, true, year), () => undefined);
     };
 
     // Entries recorded before a holiday was added still count it. List the ones whose range
     // contains a holiday on a working day and whose day count differs from a fresh count.
     const stale = useMemo(() => data.entries
         .filter(e => e.year === year && e.startDate && e.endDate && !ctx.isClosed(e.year))
-        .filter(e => all.some(h => h.date >= e.startDate! && h.date <= e.endDate! && workDays.includes(parseIsoLocal(h.date).getDay())))
+        .filter(e => ctx.holidays.some(h => h.date >= e.startDate! && h.date <= e.endDate! && workDays.includes(parseIsoLocal(h.date).getDay())))
         .map(e => ({ entry: e, recount: workDaysBetween(e.startDate!, e.endDate!, workDays, holidaySet) }))
         .filter(x => x.recount !== x.entry.days)
         .sort((a, b) => a.entry.member.localeCompare(b.entry.member) || a.entry.startDate!.localeCompare(b.entry.startDate!)),
-    [data.entries, year, all, workDays, holidaySet, ctx]);
+    [data.entries, year, ctx, workDays, holidaySet]);
+
     return (
         <div style={{ border: '1px solid var(--border)', borderRadius: '12px', padding: '1.25rem', background: 'rgba(15,23,42,0.35)', marginTop: '1.25rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
                 <CalendarOff size={16} color="#6366f1" />
                 <h4 style={{ margin: 0 }}>Public holidays {year}</h4>
-                {canEdit && !adding && (
-                    <button type="button" onClick={() => setAdding({ from: '', to: '', name: '' })} style={{ ...buttonStyle('secondary'), marginLeft: 'auto' }}>
-                        <Plus size={14} /> Add holiday
-                    </button>
+                {canEdit && !adding && !importing && (
+                    <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: '0.5rem' }}>
+                        <button type="button" onClick={() => setImporting(true)} style={buttonStyle('secondary')}>
+                            <Copy size={14} /> Import from other years
+                        </button>
+                        <button type="button" onClick={() => setAdding({ from: '', to: '', name: '', recurring: false })} style={buttonStyle('secondary')}>
+                            <Plus size={14} /> Add holiday
+                        </button>
+                    </span>
                 )}
             </div>
             <p style={{ ...mutedText, fontSize: '0.8rem', marginTop: 0 }}>
                 Holidays on a working day don't count towards time off: they are left out of an entry's day count when it is saved.
-                Use a date range for holidays that last several days. Religious holidays move each year, so enter each year's dates as announced.
+                A recurring holiday falls on the same day every year (e.g. New Year); a one-time holiday applies to one year only, for
+                holidays that move (e.g. Eid, entered each year as announced). A one-time holiday on a recurring one's date replaces it that year.
             </p>
+            {importing && (
+                <HolidayImport
+                    ctx={ctx}
+                    saving={saving}
+                    onImport={next => save(next, () => setImporting(false))}
+                    onCancel={() => setImporting(false)}
+                />
+            )}
             {adding && (
                 <div style={{ marginBottom: '0.75rem' }}>
                     <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -408,6 +577,10 @@ const HolidaysCard: React.FC<{
                             Name
                             <input value={adding.name} placeholder="e.g. Eid al-Fitr" onChange={e => setAdding({ ...adding, name: e.target.value })} style={inputStyle} />
                         </label>
+                        <label style={{ ...checkboxRow, paddingBottom: '0.6rem' }} title="For holidays on the same date every year, like New Year">
+                            <input type="checkbox" checked={adding.recurring} onChange={e => setAdding({ ...adding, recurring: e.target.checked })} />
+                            Every year
+                        </label>
                         <button type="button" disabled={!canAdd} onClick={add} style={buttonStyle('primary', !canAdd)}>
                             {replacing > 0 ? 'Replace' : 'Add'}
                         </button>
@@ -415,8 +588,9 @@ const HolidaysCard: React.FC<{
                     </div>
                     {addDates.length > 0 && !addError && (
                         <div style={{ ...mutedText, fontSize: '0.78rem', marginTop: '0.4rem' }}>
-                            {addDates.length} day{addDates.length === 1 ? '' : 's'}, {workDaysBetween(addDates[0], addDates[addDates.length - 1], workDays)} of them working days.
-                            {replacing > 0 && <> Replaces {replacing} existing holiday date{replacing === 1 ? '' : 's'}.</>}
+                            {addDates.length} day{addDates.length === 1 ? '' : 's'}, {workDaysBetween(addDates[0], addDates[addDates.length - 1], workDays)} of them working days in {year}.
+                            {adding.recurring ? ` Repeats on the same day every year from ${year}.` : ` ${year} only.`}
+                            {replacing > 0 && <> Replaces {replacing} existing holiday date{replacing === 1 ? '' : 's'}{adding.recurring ? ` from ${year} on` : ''}.</>}
                         </div>
                     )}
                     <ErrorText>{addError}</ErrorText>
@@ -426,10 +600,12 @@ const HolidaysCard: React.FC<{
                 <div style={{ ...mutedText, fontSize: '0.85rem' }}>No public holidays entered for {year}.</div>
             ) : (
                 <table>
-                    <thead><tr><th>Dates</th><th>Days</th><th>Holiday</th>{canEdit && <th></th>}</tr></thead>
+                    <thead><tr><th>Dates</th><th>Days</th><th>Holiday</th><th>Repeats</th>{canEdit && <th></th>}</tr></thead>
                     <tbody>
                         {groups.map(g => {
                             const work = workDaysBetween(g.from, g.to, workDays);
+                            const recurring = g.items[0].recurring;
+                            const startedEarlier = recurring && Number(g.items[0].source.date.slice(0, 4)) < year;
                             return (
                                 <tr key={g.from}>
                                     <td style={{ whiteSpace: 'nowrap' }}>{rangeLabel(g.from, g.to)}</td>
@@ -442,15 +618,30 @@ const HolidaysCard: React.FC<{
                                         </span>
                                     </td>
                                     <td>{g.name}</td>
+                                    <td style={{ whiteSpace: 'nowrap' }}>{repeatsLabel(g)}</td>
                                     {canEdit && (
                                         <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                                             {confirmFrom === g.from ? (
                                                 <>
-                                                    <button type="button" disabled={saving} onClick={() => remove(g)} style={buttonStyle('danger', saving)}>Remove</button>
+                                                    {startedEarlier ? (
+                                                        <>
+                                                            <button type="button" disabled={saving} onClick={() => remove(g)} style={buttonStyle('danger', saving)} title={`Earlier years keep ${g.name}`}>From {year} on</button>
+                                                            <button type="button" disabled={saving} onClick={() => remove(g, true)} style={buttonStyle('danger', saving)}>All years</button>
+                                                        </>
+                                                    ) : (
+                                                        <button type="button" disabled={saving} onClick={() => remove(g)} style={buttonStyle('danger', saving)}>Remove</button>
+                                                    )}
                                                     <button type="button" onClick={() => setConfirmFrom(null)} style={buttonStyle('ghost')}>Cancel</button>
                                                 </>
                                             ) : (
-                                                <button type="button" onClick={() => setConfirmFrom(g.from)} style={buttonStyle('ghost')} title="Remove holiday"><Trash2 size={14} /></button>
+                                                <>
+                                                    {!recurring && (
+                                                        <button type="button" disabled={saving} onClick={() => makeRecurring(g)} style={buttonStyle('ghost', saving)} title={`Repeat every year from ${year}`}>
+                                                            <Repeat size={14} />
+                                                        </button>
+                                                    )}
+                                                    <button type="button" onClick={() => setConfirmFrom(g.from)} style={buttonStyle('ghost')} title={recurring ? 'Stop or remove this holiday' : 'Remove holiday'}><Trash2 size={14} /></button>
+                                                </>
                                             )}
                                         </td>
                                     )}

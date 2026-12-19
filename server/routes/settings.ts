@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { actor, requireAuth, requireRole } from '../middleware/auth.js';
 import * as settings from '../models/settings.js';
 import { getSettings as getLeaveSettings } from '../models/timeOff.js';
+import { expandHolidayDates } from '../utils/holidays.js';
 
 const router = Router();
 
@@ -15,8 +16,11 @@ const parseWorkDays = (v: unknown): number[] | null => {
 };
 
 // Everyone signed in needs the work week and the public holiday dates (Jira metrics, time-off day counts).
+// Recurring holidays are sent as dates up to five years ahead, which covers the Jira data.
 router.get('/settings', requireAuth, (_req: Request, res: Response) => {
-    res.json({ ...settings.getAppSettings(), holidays: getLeaveSettings().publicHolidays.map(h => h.date) });
+    const holidays = getLeaveSettings().publicHolidays;
+    const first = holidays.reduce((y, h) => Math.min(y, Number(h.date.slice(0, 4))), new Date().getFullYear());
+    res.json({ ...settings.getAppSettings(), holidays: expandHolidayDates(holidays, first, new Date().getFullYear() + 5) });
 });
 
 router.put('/settings', requireAuth, requireRole('admin'), (req: Request, res: Response) => {

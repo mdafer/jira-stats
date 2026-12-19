@@ -204,10 +204,30 @@ const parseHolidays = (raw: unknown): Parsed<PublicHoliday[]> => {
     for (const h of raw) {
         const name = str(h?.name);
         if (!isValidIsoDate(h?.date) || !name || name.length > 100) return { error: 'Each holiday needs a valid date and a name' };
-        out.push({ date: h.date, name });
+        if (h.recurring !== undefined && typeof h.recurring !== 'boolean') return { error: 'A holiday is either recurring or not' };
+        const first = Number(h.date.slice(0, 4));
+        if (h.untilYear !== undefined && h.untilYear !== null) {
+            if (!h.recurring || !Number.isInteger(h.untilYear) || h.untilYear < first || h.untilYear > 2100) {
+                return { error: 'A recurring holiday can only stop in or after its first year' };
+            }
+            out.push({ date: h.date, name, recurring: true, untilYear: h.untilYear });
+        } else {
+            out.push(h.recurring ? { date: h.date, name, recurring: true } : { date: h.date, name });
+        }
     }
     out.sort((a, b) => a.date.localeCompare(b.date));
-    if (new Set(out.map(h => h.date)).size !== out.length) return { error: 'Only one holiday per date' };
+    // One-time holidays: one per date. Recurring ones: one per day of the year while they overlap.
+    // A one-time holiday on a recurring one's date replaces it for that year.
+    const oneTime = out.filter(h => !h.recurring);
+    if (new Set(oneTime.map(h => h.date)).size !== oneTime.length) return { error: 'Only one holiday per date' };
+    const recurring = out.filter(h => h.recurring);
+    for (const [i, a] of recurring.entries()) {
+        for (const b of recurring.slice(i + 1)) {
+            const overlap = a.date.slice(5) === b.date.slice(5)
+                && Number(a.date.slice(0, 4)) <= (b.untilYear ?? Infinity) && Number(b.date.slice(0, 4)) <= (a.untilYear ?? Infinity);
+            if (overlap) return { error: `Two recurring holidays fall on the same day (${a.name}, ${b.name})` };
+        }
+    }
     return { value: out };
 };
 

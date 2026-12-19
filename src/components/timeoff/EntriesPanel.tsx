@@ -149,8 +149,8 @@ const EntriesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
     // Days in the chosen range left out of the pre-filled count, and why, so the number can be checked.
     const uncounted = useMemo(() => {
         if (!form || !form.datesKnown || !rangeParts(form.startDate, form.endDate)) return [];
-        return uncountedDays(form.startDate, form.endDate, workDays, data.settings.publicHolidays);
-    }, [form, workDays, data.settings.publicHolidays]);
+        return uncountedDays(form.startDate, form.endDate, workDays, ctx.holidays);
+    }, [form, workDays, ctx.holidays]);
 
     // Employment-date check mirrors the server so the user sees it before saving.
     const employmentWarning = useMemo(() => {
