@@ -19,6 +19,8 @@ export interface TimeOffCtx {
     isClosed: (year: number) => boolean;
     /** Tell the rest of the app the holidays changed (Jira working-day figures use them). */
     onHolidaysChanged?: () => void;
+    /** Admins only: saves the work week, which sets the weekend. Resolves to an error message, or null when saved. */
+    updateWorkDays?: (days: number[]) => Promise<string | null>;
 }
 
 export const memberRules = (data: TimeOffData, member: TeamMember): { policy: Policy; rules: LeaveRules } => ({

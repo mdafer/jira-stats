@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Scale, Pencil, Plus, Trash2, RotateCcw, CalendarOff } from 'lucide-react';
-import { timeOffApi, type LeaveRules, type Policy, type PublicHoliday } from '../../services/timeOffService';
+import { Scale, Pencil, Plus, Trash2, RotateCcw, CalendarOff, CalendarDays } from 'lucide-react';
+import { timeOffApi, type LeaveRules, type Policy, type PublicHoliday, type TimeOffEntry } from '../../services/timeOffService';
 import { ANNUAL_LEAVE_TYPE, POLICY_LABELS, annualTierLabel, daysAsMonths, sickTierLabel } from '../../utils/leavePolicy';
 import type { TimeOffCtx } from './context';
 import { ErrorText, Pill } from './ui';
@@ -147,6 +147,197 @@ const groupHolidays = (holidays: PublicHoliday[]): HolidayGroup[] => {
 const rangeLabel = (from: string, to: string) =>
     from === to ? formatShortDate(from) : formatEntryDates({ startDate: from, endDate: to });
 
+interface Recount { entry: TimeOffEntry; recount: number }
+
+/**
+ * Entries whose saved day count no longer matches a fresh count, after the holidays or the weekend
+ * changed. Ticked ones are updated to the fresh count; one that would become 0 days must be deleted instead.
+ */
+const RecountList: React.FC<{ ctx: TimeOffCtx; items: Recount[]; intro: React.ReactNode; zeroText: string }> = ({ ctx, items, intro, zeroText }) => {
+    const [unchecked, setUnchecked] = useState<Set<number>>(new Set());
+    const [updating, setUpdating] = useState(false);
+    const [updateError, setUpdateError] = useState<string | null>(null);
+    const selected = items.filter(x => x.recount > 0 && !unchecked.has(x.entry.id));
+
+    const updateEntries = async () => {
+        setUpdating(true);
+        setUpdateError(null);
+        try {
+            for (const { entry: e, recount } of selected) {
+                await timeOffApi.updateEntry(e.id, {
+                    member: e.member, year: e.year, type: e.type, startDate: e.startDate, endDate: e.endDate,
+                    days: recount, note: e.note, medicalReport: e.medicalReport, medicalReportRef: e.medicalReportRef,
+                });
+            }
+            setUnchecked(new Set());
+            await ctx.reload();
+        } catch (e) {
+            setUpdateError(errorMessage(e));
+            await ctx.reload();
+        } finally {
+            setUpdating(false);
+        }
+    };
+
+    return (
+        <div style={{ marginTop: '1rem', padding: '0.75rem 1rem', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '8px', background: 'rgba(245,158,11,0.06)' }}>
+            <div style={{ fontSize: '0.8rem', color: 'var(--warning)', marginBottom: '0.5rem' }}>
+                {intro} Untick any you adjusted by hand on purpose (e.g. half days), then update the rest.
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', fontSize: '0.85rem' }}>
+                {items.map(({ entry, recount }) => (
+                    <label key={entry.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                        <input
+                            type="checkbox"
+                            disabled={recount === 0}
+                            checked={recount > 0 && !unchecked.has(entry.id)}
+                            onChange={() => setUnchecked(prev => {
+                                const next = new Set(prev);
+                                if (next.has(entry.id)) next.delete(entry.id);
+                                else next.add(entry.id);
+                                return next;
+                            })}
+                        />
+                        <strong>{entry.member}</strong>
+                        <span style={{ color: 'var(--text-muted)' }}>{entry.type} · {formatEntryDates(entry)}</span>
+                        {recount === 0
+                            ? <span style={{ color: 'var(--text-muted)' }}>{zeroText}</span>
+                            : <span>{num(entry.days)} → <strong>{num(recount)}</strong> day{recount === 1 ? '' : 's'}</span>}
+                    </label>
+                ))}
+            </div>
+            {items.some(x => x.recount > 0) && <button
+                type="button"
+                onClick={updateEntries}
+                disabled={updating || selected.length === 0}
+                style={{ ...buttonStyle('primary', updating || selected.length === 0), marginTop: '0.75rem' }}
+            >
+                {updating ? 'Updating…' : `Update ${selected.length} entr${selected.length === 1 ? 'y' : 'ies'}`}
+            </button>}
+            <ErrorText>{updateError}</ErrorText>
+        </div>
+    );
+};
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** Day numbers (0 = Sunday) in the order shown, Monday first. */
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const weekendOf = (workDays: number[]) => WEEK_ORDER.filter(d => !workDays.includes(d));
+const dayNames = (days: number[]) => days.length ? days.map(d => DAY_NAMES[d]).join(', ') : 'none';
+
+/**
+ * The weekend: the days the work week leaves out. Shared with Settings → Work Schedule; only an admin
+ * can change it. Saved entries keep their day counts, so the ones counted with the old weekend are
+ * listed for updating.
+ */
+const WeekendCard: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
+    const { data, workDays, holidaySet, updateWorkDays } = ctx;
+    const weekend = weekendOf(workDays);
+    const [draft, setDraft] = useState<number[] | null>(null);
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    // The work week before the first change made here, to find the entries counted with it.
+    const [before, setBefore] = useState<number[] | null>(null);
+
+    const affected = useMemo(() => !before ? [] : data.entries
+        .filter(e => e.startDate && e.endDate && !ctx.isClosed(e.year))
+        .map(e => ({
+            entry: e,
+            old: workDaysBetween(e.startDate!, e.endDate!, before, holidaySet),
+            recount: workDaysBetween(e.startDate!, e.endDate!, workDays, holidaySet),
+        }))
+        // Only entries that still have the count the old weekend gave: others were set by hand.
+        .filter(x => x.old === x.entry.days && x.recount !== x.entry.days)
+        .sort((a, b) => a.entry.member.localeCompare(b.entry.member) || a.entry.startDate!.localeCompare(b.entry.startDate!)),
+    [before, data.entries, workDays, holidaySet, ctx]);
+
+    const toggle = (d: number) => setDraft(prev => prev && (prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d]));
+    const draftWork = draft ? [0, 1, 2, 3, 4, 5, 6].filter(d => !draft.includes(d)) : workDays;
+    const unchanged = !!draft && draftWork.join() === [...workDays].sort().join();
+
+    const save = async () => {
+        if (!draft || !updateWorkDays) return;
+        if (draftWork.length === 0) return setError('Leave at least one working day.');
+        setSaving(true);
+        setError(null);
+        const previous = workDays;
+        const failed = await updateWorkDays(draftWork);
+        setSaving(false);
+        if (failed) return setError(failed);
+        setBefore(b => b ?? previous);
+        setDraft(null);
+        await ctx.reload(); // the change log records the new work week
+    };
+
+    return (
+        <div style={{ border: '1px solid var(--border)', borderRadius: '12px', padding: '1.25rem', background: 'rgba(15,23,42,0.35)', marginTop: '1.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+                <CalendarDays size={16} color="#6366f1" />
+                <h4 style={{ margin: 0 }}>Weekend</h4>
+                {updateWorkDays && !draft && (
+                    <button type="button" onClick={() => { setDraft(weekend); setError(null); }} style={{ ...buttonStyle('secondary'), marginLeft: 'auto' }}>
+                        <Pencil size={14} /> Change
+                    </button>
+                )}
+            </div>
+            <p style={{ ...mutedText, fontSize: '0.8rem', marginTop: 0 }}>
+                Weekend days are not working days: they don't count towards time off, and the Jira views leave them out of
+                working-day figures. Applies to everyone (also under Settings → Work Schedule).
+                {!updateWorkDays && ' Only an admin can change it.'}
+            </p>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                {WEEK_ORDER.map(d => {
+                    const off = (draft ?? weekend).includes(d);
+                    return (
+                        <button
+                            key={d}
+                            type="button"
+                            disabled={!draft}
+                            onClick={() => toggle(d)}
+                            aria-pressed={off}
+                            title={draft ? (off ? 'Weekend: click to make it a working day' : 'Working day: click to make it a weekend day') : undefined}
+                            style={{
+                                padding: '0.35rem 0.7rem',
+                                borderRadius: '8px',
+                                fontSize: '0.8rem',
+                                cursor: draft ? 'pointer' : 'default',
+                                border: `1px solid ${off ? 'var(--primary)' : 'var(--border)'}`,
+                                background: off ? 'rgba(99, 102, 241, 0.2)' : 'transparent',
+                                color: off ? 'var(--primary)' : 'var(--text-muted)',
+                            }}
+                        >
+                            {DAY_NAMES[d]}
+                        </button>
+                    );
+                })}
+                {draft && (
+                    <>
+                        <button type="button" disabled={saving || unchanged} onClick={save} style={{ ...buttonStyle('primary', saving || unchanged), marginLeft: '0.5rem' }}>
+                            {saving ? 'Saving…' : 'Save'}
+                        </button>
+                        <button type="button" onClick={() => { setDraft(null); setError(null); }} style={buttonStyle('ghost')}>Cancel</button>
+                    </>
+                )}
+            </div>
+            {draft && (
+                <div style={{ ...mutedText, fontSize: '0.78rem', marginTop: '0.5rem' }}>
+                    Highlighted days are the weekend. Working days: {dayNames(WEEK_ORDER.filter(d => draftWork.includes(d)))}.
+                    Saved entries keep their day counts; any counted with the old weekend are listed here afterwards.
+                </div>
+            )}
+            <ErrorText>{error}</ErrorText>
+            {affected.length > 0 && (
+                <RecountList
+                    ctx={ctx}
+                    items={affected}
+                    intro={`${affected.length === 1 ? '1 entry was' : `${affected.length} entries were`} counted with the old weekend (${dayNames(weekendOf(before!))}).`}
+                    zeroText="has no working days now — delete it under Time Off"
+                />
+            )}
+        </div>
+    );
+};
+
 /** Public holidays for the selected year. Working days that are holidays don't count towards time off. */
 const HolidaysCard: React.FC<{
     ctx: TimeOffCtx;
@@ -180,9 +371,6 @@ const HolidaysCard: React.FC<{
 
     // Entries recorded before a holiday was added still count it. List the ones whose range
     // contains a holiday on a working day and whose day count differs from a fresh count.
-    const [unchecked, setUnchecked] = useState<Set<number>>(new Set());
-    const [updating, setUpdating] = useState(false);
-    const [updateError, setUpdateError] = useState<string | null>(null);
     const stale = useMemo(() => data.entries
         .filter(e => e.year === year && e.startDate && e.endDate && !ctx.isClosed(e.year))
         .filter(e => all.some(h => h.date >= e.startDate! && h.date <= e.endDate! && workDays.includes(parseIsoLocal(h.date).getDay())))
@@ -190,29 +378,6 @@ const HolidaysCard: React.FC<{
         .filter(x => x.recount !== x.entry.days)
         .sort((a, b) => a.entry.member.localeCompare(b.entry.member) || a.entry.startDate!.localeCompare(b.entry.startDate!)),
     [data.entries, year, all, workDays, holidaySet, ctx]);
-    // An entry that falls only on holidays would become 0 days, which isn't allowed: it should be deleted instead.
-    const selected = stale.filter(x => x.recount > 0 && !unchecked.has(x.entry.id));
-
-    const updateEntries = async () => {
-        setUpdating(true);
-        setUpdateError(null);
-        try {
-            for (const { entry: e, recount } of selected) {
-                await timeOffApi.updateEntry(e.id, {
-                    member: e.member, year: e.year, type: e.type, startDate: e.startDate, endDate: e.endDate,
-                    days: recount, note: e.note, medicalReport: e.medicalReport, medicalReportRef: e.medicalReportRef,
-                });
-            }
-            setUnchecked(new Set());
-            await ctx.reload();
-        } catch (e) {
-            setUpdateError(errorMessage(e));
-            await ctx.reload();
-        } finally {
-            setUpdating(false);
-        }
-    };
-
     return (
         <div style={{ border: '1px solid var(--border)', borderRadius: '12px', padding: '1.25rem', background: 'rgba(15,23,42,0.35)', marginTop: '1.25rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
@@ -297,43 +462,14 @@ const HolidaysCard: React.FC<{
             )}
 
             {canEdit && stale.length > 0 && (
-                <div style={{ marginTop: '1rem', padding: '0.75rem 1rem', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '8px', background: 'rgba(245,158,11,0.06)' }}>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--warning)', marginBottom: '0.5rem' }}>
-                        {stale.length === 1 ? `1 entry in ${year} covers a holiday but its` : `${stale.length} entries in ${year} cover a holiday but their`} day
-                        count doesn't match. Untick any you adjusted by hand on purpose (e.g. half days), then update the rest.
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', fontSize: '0.85rem' }}>
-                        {stale.map(({ entry, recount }) => (
-                            <label key={entry.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-                                <input
-                                    type="checkbox"
-                                    disabled={recount === 0}
-                                    checked={recount > 0 && !unchecked.has(entry.id)}
-                                    onChange={() => setUnchecked(prev => {
-                                        const next = new Set(prev);
-                                        if (next.has(entry.id)) next.delete(entry.id);
-                                        else next.add(entry.id);
-                                        return next;
-                                    })}
-                                />
-                                <strong>{entry.member}</strong>
-                                <span style={{ color: 'var(--text-muted)' }}>{entry.type} · {formatEntryDates(entry)}</span>
-                                {recount === 0
-                                    ? <span style={{ color: 'var(--text-muted)' }}>falls only on holidays — delete it under Time Off</span>
-                                    : <span>{num(entry.days)} → <strong>{num(recount)}</strong> day{recount === 1 ? '' : 's'}</span>}
-                            </label>
-                        ))}
-                    </div>
-                    {stale.some(x => x.recount > 0) && <button
-                        type="button"
-                        onClick={updateEntries}
-                        disabled={updating || selected.length === 0}
-                        style={{ ...buttonStyle('primary', updating || selected.length === 0), marginTop: '0.75rem' }}
-                    >
-                        {updating ? 'Updating…' : `Update ${selected.length} entr${selected.length === 1 ? 'y' : 'ies'}`}
-                    </button>}
-                    <ErrorText>{updateError}</ErrorText>
-                </div>
+                <RecountList
+                    ctx={ctx}
+                    items={stale}
+                    intro={stale.length === 1
+                        ? `1 entry in ${year} covers a holiday but its day count doesn't match.`
+                        : `${stale.length} entries in ${year} cover a holiday but their day count doesn't match.`}
+                    zeroText="falls only on holidays — delete it under Time Off"
+                />
             )}
         </div>
     );
@@ -442,6 +578,7 @@ const RulesPanel: React.FC<{ ctx: TimeOffCtx }> = ({ ctx }) => {
                 </ul>
             </div>
 
+            <WeekendCard ctx={ctx} />
             <HolidaysCard ctx={ctx} saving={saving} save={(publicHolidays, done) => saveSettings({ publicHolidays }, () => { done(); ctx.onHolidaysChanged?.(); })} />
         </div>
     );

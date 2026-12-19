@@ -139,7 +139,12 @@ const Dashboard: React.FC = () => {
         {error && jiraAllowed && activeTab !== TABS.TIME_OFF && activeTab !== TABS.USERS && <ErrorMessage message={error} />}
 
         {activeTab === TABS.TIME_OFF ? (
-          <TimeOffView data={data} workDays={settings.workDays} onHolidaysChanged={refreshHolidays} />
+          <TimeOffView
+            data={data}
+            workDays={settings.workDays}
+            onHolidaysChanged={refreshHolidays}
+            onUpdateWorkDays={user.role === 'admin' ? updateWorkDays : undefined}
+          />
         ) : activeTab === TABS.USERS ? (
           <UsersView />
         ) : activeTab === TABS.SETTINGS ? (

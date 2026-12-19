@@ -48,7 +48,8 @@ export const useSettings = (canEdit: boolean) => {
         return () => { cancelled = true; };
     }, [canEdit]);
 
-    const updateWorkDays = useCallback(async (days: number[]) => {
+    /** Saves the work week (admins only); resolves to an error message, or null when saved. */
+    const updateWorkDays = useCallback(async (days: number[]): Promise<string | null> => {
         let previous: AppSettings | null = null;
         setSettings(prev => {
             previous = prev;
@@ -57,9 +58,12 @@ export const useSettings = (canEdit: boolean) => {
         setError(null);
         try {
             setSettings((await settingsApi.update({ workDays: days })).settings);
+            return null;
         } catch (e) {
             if (previous) setSettings(previous);
-            setError(e instanceof Error ? e.message : String(e));
+            const message = e instanceof Error ? e.message : String(e);
+            setError(message);
+            return message;
         }
     }, []);
 

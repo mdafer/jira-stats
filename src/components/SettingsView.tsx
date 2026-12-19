@@ -47,7 +47,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                             <div>
                                 <h3 className="feature-title">Work Schedule</h3>
                                 <p className="feature-description">
-                                    Working days used for Jira availability calculations and to pre-fill time-off day counts. Public holidays (Time Off → Rules) are never counted as working days.
+                                    Working days used for Jira availability calculations and to pre-fill time-off day counts. Days not selected are the weekend; it can also be changed under Time Off → Rules. Public holidays (Time Off → Rules) are never counted as working days.
                                     Applies to everyone; changes are recorded in the Time Off change log.
                                 </p>
                             </div>
